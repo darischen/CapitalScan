@@ -886,6 +886,12 @@ _REPAIR_SPLITS_SQL = (
 #: What the repair rewrites. Volume stays as stored, as the fetch leaves it.
 _REPAIR_COLUMNS = ("open", "high", "low", "close", "adj_close", "run_id")
 
+#: Sent with the insert and never updated. Postgres checks NOT NULL on the
+#: proposed row before `ON CONFLICT` resolves it, so an upsert of existing
+#: rows still has to carry `source`. The first nightly run, 2026-11-29,
+#: failed on exactly that and wrote nothing.
+_REPAIR_CARRIED = ("source",)
+
 
 def run_hourly_split_repair(engine: Engine | None = None) -> IngestReport:
     """Back-adjust stored hourly bars for a split recorded after they were.
@@ -918,7 +924,7 @@ def run_hourly_split_repair(engine: Engine | None = None) -> IngestReport:
             with engine.connect() as conn:
                 stored = pd.read_sql(
                     text(
-                        "SELECT ticker, ts, open, high, low, close FROM bars "
+                        "SELECT ticker, ts, open, high, low, close, source FROM bars "
                         "WHERE ticker = :t AND interval = '1h' AND ts < :end ORDER BY ts"
                     ),
                     conn,
@@ -963,7 +969,7 @@ def run_hourly_split_repair(engine: Engine | None = None) -> IngestReport:
             report.rows_written += db_io.upsert(
                 engine,
                 "bars",
-                rows[["ticker", "ts", "interval", *_REPAIR_COLUMNS]],
+                rows[["ticker", "ts", "interval", *_REPAIR_COLUMNS, *_REPAIR_CARRIED]],
                 ["ticker", "ts", "interval"],
                 update_columns=list(_REPAIR_COLUMNS),
             )

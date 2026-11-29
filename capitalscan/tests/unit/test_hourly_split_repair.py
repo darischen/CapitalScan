@@ -32,6 +32,7 @@ def _hourly(day: str, high: float) -> list[dict]:
             "high": high,
             "low": high - 2,
             "close": high - 1,
+            "source": "yahoo",
         }
         for h in (14, 15, 16)
     ]
@@ -92,6 +93,9 @@ def test_an_unadjusted_day_is_divided_by_the_split(wired: dict[str, Any]) -> Non
     assert (frame["adj_close"] == frame["close"]).all()
     assert set(frame["interval"]) == {"1h"}
     assert "volume" not in update_columns
+    # NOT NULL is checked before ON CONFLICT, so the insert carries it.
+    assert set(frame["source"]) == {"yahoo"}
+    assert "source" not in update_columns
     assert report.rows_written == 3
 
 
