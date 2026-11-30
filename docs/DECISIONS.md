@@ -269,6 +269,7 @@ with a fifth promotion check and a kill criterion of its own fixed in advance.
 | 208 | Funds and indexes are scored, always cosmetic, and still never train | **Decided 2026-11-04 (owner).** Amends ADR 147's serving clause only. `build_serving_frame` keeps `ETF_TICKERS` rows (`core.training.partition_for_serving`); `build_rows` writes `cosmetic = true` for every fund, in trade or not. Sector encodes all-zero. Training is unchanged, and a blank-sector equity is still dropped. No migration, no `config_hash` move |
 | 209 | `cell_stats` takes its interval from a month x cluster robust variance, inflated by a placebo factor | **Decided 2026-11-18 (owner).** Amends 166, supersedes 098's `k_bar` for `cell_stats`, restates 112 (holds: 0 validate survivors). Migration `d7e3b1a94c52`. No `config_hash` move |
 | 210 | Corrupt forward-log rows are excluded by a separate table, never edited | **Decided 2026-11-24 (owner).** 50 predictions scored or resolved on corrupt prices: EMBJ (split repair divided its history by 4 nine times, returns to 17,892), SNDK (partial vendor adjustment), MNST, APH and CTVA (unadjusted splits in Aug-Sep). `forward_log_exclusions` holds one row per prediction with a reason, `run_id` and `git_sha`; `predictions` and `outcomes` are untouched (ADR 029, ADR 195). Every reader that measures the model filters on it. Ids are named by hand from an audit against current bars, never matched by rule. Migration `a3c9e1f7b204`. No `config_hash` move |
+| 211 | `cofire_count` reaches serving through its own table, and a moved count stops re-shipping events | **Decided 2026-11-29 (owner).** The 2026-11-28 weekly moved `cofire_count` on 5,893,689 events after the MNST, APH and CTVA split repairs; the `modified_at` trigger stamped each and the nightly sync ran past `RuntimeMaxSec=4h` twice. `event_cofire` (~44k rows per generation) carries the count to serving, `finalize_cofire` rebuilds it, the trigger ignores `events.cofire_count`, and `v_screen`, `v_screen_live` and `v_watchlist` join it. Research readers are unchanged. Migration `d5e81c3a7f02`. No `config_hash` move |
 
 ---
 
@@ -11312,3 +11313,52 @@ Decision.
 What it does not fix. The 30 stale EMBJ and SNDK events are still in
 `events` on both stores, and the 26 EMBJ ones are `in_trade`. Deleting them
 is a separate decision (BACKLOG).
+
+## 211. `cofire_count` reaches serving through its own table, and a moved count stops re-shipping events
+
+Status: Decided 2026-11-29 (owner). Migration `d5e81c3a7f02`. No
+`config_hash` move. Leaves ADR 059 (finalize owns the count) standing.
+
+The problem. `cofire_count` is a cross-ticker aggregate: how many tickers
+fired this signal type on this date. It is stored on every event row, so a
+change to one ticker's history moves the count on every row of every date
+that ticker fired. The `modified_at` trigger (migration `e6b3d9a1f472`)
+stamps each of those rows, and the incremental sync re-ships every stamped
+row to the Pi.
+
+Measured `finalize_cofire` writes per weekly: 10,990,356 (2026-11-07) and
+11,002,314 (2026-11-14), both before the 2026-11-18 guard that skips an
+unchanged count; then 409,116 (2026-11-22) and 5,893,689 (2026-11-28). The
+last followed the 2026-11-23 split repairs of MNST, APH and CTVA (ADR 210):
+on 2015-06-01 research holds APH where serving holds MNST, and that one
+swap moved the count on every row of the date. A normal sync takes 3.5
+minutes. The 5.9M-row sync ran past the nightly unit's `RuntimeMaxSec=4h`
+at 17:15 PT on 2026-11-29, again on the retry, and was replaced by a
+manual uncapped run. The guard cannot help: these counts did move.
+
+The size follows how many dates a weekly changes, so it recurs with any
+repair, retirement, symbol change or added ticker that reaches history.
+
+Decision.
+
+1. `event_cofire(config_hash, signal_date, signal_type, cofire_count)`,
+   about 44k rows per generation. `finalize_cofire` rebuilds the config's
+   rows from the same grouping in the same transaction as its `UPDATE`.
+2. The `modified_at` trigger ignores `cofire_count`, as it already ignores
+   `run_id`. A row whose only change is the count is not re-shipped.
+3. `cscan sync` ships `event_cofire` whole, after `events` and before the
+   `serving_config` pin.
+4. `v_screen`, `v_screen_live` and `v_watchlist` read the count through a
+   `LEFT JOIN event_cofire` on the event's natural key. An event no
+   weekly has counted shows NULL, as it did before.
+5. Research keeps `events.cofire_count`, still written by `finalize`, so
+   statistics, features, `rho` and the handlers are unchanged. Serving's
+   copy of that column goes stale and nothing on serving reads it.
+
+The views are rewritten from `pg_get_viewdef` with two exact edits, each
+required to match once, because their text is spread across a dozen
+migration snapshots. A drifted view fails the migration.
+
+Deploy. Migrate both stores outside any job, run `cscan backtest --phase
+finalize` once on research for the live hash to fill the table, then the
+next sync ships it. Until then the three views show NULL counts.

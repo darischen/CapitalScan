@@ -245,7 +245,21 @@ class TestFinalizeIsOneSqlPushdown:
         _, conn = self._run()
         sql = " ".join(conn.statements)
         assert "UPDATE events" in sql
-        assert "INSERT" not in sql.upper()
+        # ADR 211 adds an INSERT into `event_cofire`; none may target `events`.
+        assert "INSERT INTO EVENTS " not in sql.upper()
+
+    def test_it_rebuilds_event_cofire_for_its_config_only(self):
+        """ADR 211: serving reads the count from `event_cofire`, so finalize
+        rebuilds that config's rows from the same grouping, in the same
+        transaction, and touches no other generation."""
+        _, conn = self._run()
+        delete = next(s for s in conn.statements if s.startswith("DELETE FROM event_cofire"))
+        insert = next(s for s in conn.statements if s.startswith("INSERT INTO event_cofire"))
+        assert "WHERE config_hash = :config_hash" in delete
+        assert "count(DISTINCT ticker)" in insert
+        assert "GROUP BY config_hash, signal_date, signal_type" in insert
+        assert conn.statements.index(delete) < conn.statements.index(insert)
+        assert all(b == {"config_hash": "abc123"} for b in conn.bound)
 
     def test_it_sets_only_cofire_count(self):
         _, conn = self._run()
@@ -278,15 +292,17 @@ class TestFinalizeIsOneSqlPushdown:
 
     def test_it_scopes_both_the_update_and_the_subquery_to_config_hash(self):
         _, conn = self._run()
-        sql = " ".join(conn.statements)
-        assert sql.count("config_hash = :config_hash") == 2
+        update = conn.statements[0]
+        assert update.startswith("UPDATE events")
+        assert update.count("config_hash = :config_hash") == 2
 
     def test_it_is_a_single_statement_no_per_chunk_loop(self):
         """The old implementation issued one UPDATE per `chunk_size` rows
         (default 5,000) -- this issues exactly one, no matter how many
-        events exist."""
+        events exist. ADR 211 adds a fixed two more, the `event_cofire`
+        rebuild, still independent of the row count."""
         _, conn = self._run()
-        assert len(conn.statements) == 1
+        assert [s.split()[0] for s in conn.statements] == ["UPDATE", "DELETE", "INSERT"]
 
     def test_returns_the_rowcount(self):
         written, _ = self._run(rowcount=42)
