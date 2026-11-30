@@ -224,7 +224,35 @@ def test_sync_passes_the_guard_and_ignores_servings_own_stamp():
 
     assert sync.SYNC_SKIP_COMPARE == ("modified_at",)
     src = inspect.getsource(sync.run_sync)
-    assert "skip_unchanged_ignoring=SYNC_SKIP_COMPARE" in src
+    assert "skip_unchanged_ignoring=_skip_compare(table.name)" in src
+
+
+def test_events_ignores_its_stale_cofire_count_and_nothing_else_does():
+    """ADR 211. Serving reads the count from `event_cofire`, so a moved count
+    alone must not rewrite an event. `event_cofire` itself must compare it,
+    or a moved count would never reach serving at all."""
+    from capitalscan.jobs import sync
+
+    assert sync._skip_compare("events") == ("modified_at", "cofire_count")
+    assert sync._skip_compare("event_cofire") == ("modified_at",)
+    for name in ("bars", "indicators", "universe", "predictions", "tickers"):
+        assert "cofire_count" not in sync._skip_compare(name)
+
+
+def test_an_event_whose_only_change_is_its_count_is_left_alone():
+    action = db_io._conflict_action(
+        "events",
+        ["ticker", "cofire_count", "modified_at", "mfe"],
+        ("modified_at", "cofire_count"),
+    )
+    assert "IS DISTINCT FROM" in action
+    where = action.split("WHERE", 1)[1]
+    assert "mfe" in where
+    assert "cofire_count" not in where
+    assert "modified_at" not in where
+    # The SET still carries the count, so a row that ships for another
+    # reason arrives with it.
+    assert '"cofire_count" = EXCLUDED."cofire_count"' in action
 
 
 def test_the_staging_table_is_temp_and_drops_on_commit():
