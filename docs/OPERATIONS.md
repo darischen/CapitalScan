@@ -2507,3 +2507,46 @@ above max(id) afterwards and `serving_config` was unchanged.
 swap, when it read a 500k-row chunk of `events`' 85 columns. It dropped to
 2.7 GB within 30 seconds. Nothing was killed, but a wider table or a
 bigger chunk would be. `_CHUNK_ROWS` is the lever.
+
+## Ticker requests from the site (ADR 212, since 2026-11-30)
+
+Search offers "Request this ticker" for a symbol it does not track. The
+popup sends a password; the server checks it, queues the symbol in
+serving's `ticker_requests`, and `wivie` builds it within a few minutes.
+
+**Moving parts:**
+
+| where | what |
+|---|---|
+| Pi, `.env.local` | `TICKER_REQUEST_PASSWORD_HASH` (scrypt, never the password) and `DATABASE_URL_REQUESTS` |
+| Pi, Postgres | role `capscan_requests`: `CONNECT`, `USAGE` on `public`, `SELECT, INSERT` on `ticker_requests`, `USAGE` on its id sequence. Nothing else |
+| `wivie`, systemd | `capitalscan-ticker-requests.timer`, every two minutes, `flock -n -E 0` on the nightly lock |
+
+**Set up, once, on the Pi** (as `postgres`; the role password is generated
+and goes only into `.env.local`):
+
+    sudo -u postgres psql -d capitalscan_serving <<'SQL'
+    CREATE ROLE capscan_requests LOGIN PASSWORD '<generated>';
+    GRANT CONNECT ON DATABASE capitalscan_serving TO capscan_requests;
+    GRANT USAGE ON SCHEMA public TO capscan_requests;
+    GRANT SELECT, INSERT ON ticker_requests TO capscan_requests;
+    GRANT USAGE ON SEQUENCE ticker_requests_id_seq TO capscan_requests;
+    SQL
+
+Then `node web/scripts/hash-request-password.mjs` with the password on
+stdin prints the hash line. Restart `capitalscan-web` after either value
+changes; the app reads them at start. On `wivie`, `sudo
+scripts/systemd/install.sh` installs the timer with the others.
+
+**Changing the password** is only a new hash and a web restart. Nothing
+else stores it.
+
+**Reading the queue:**
+
+    SELECT symbol, status, requested_at, finished_at, left(detail, 80)
+    FROM ticker_requests ORDER BY requested_at DESC LIMIT 10;
+
+`journalctl -u capitalscan-ticker-requests` on `wivie` shows each tick. A
+`pending` row during a nightly is expected: the tick skips while the lock
+is held. A `running` row older than two hours is failed by the next tick
+(the worker died); request it again.

@@ -26,14 +26,16 @@ A fund or index takes `--etf` and must first be in both `ETF_TICKERS` and
 `SEC_NON_FILER_TICKERS` (ADR 147, ADR 154). The next nightly finishes the
 job and ships it to serving, or **`--ship` sends it now, safe in market
 hours** (since 2026-11-29): a scoped sync that resets no sequence and
-writes `universe` last, and a poller that re-reads its list each tick. →
+writes `universe` last, and a poller that re-reads its list each tick.
+The site's search can queue one too, behind a server-checked password
+(ADR 212); `wivie` builds it within minutes. →
 `OPERATIONS.md`
 
 ---
 
 ## Before writing any code
 
-Read `docs/DECISIONS.md`. It holds 211 ADRs. They are decisions, not suggestions.
+Read `docs/DECISIONS.md`. It holds 212 ADRs. They are decisions, not suggestions.
 
 **An entry in `BACKLOG.md` can be older than the ADR it describes.** On
 2026-09-10 a backlog item read "ADR 179 is decided but not built" two days

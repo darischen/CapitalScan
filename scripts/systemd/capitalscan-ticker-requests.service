@@ -1,0 +1,19 @@
+[Unit]
+Description=CapitalScan ticker requests from the site (ADR 212)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+# Oneshot: each tick drains up to two requests and exits; the timer is the
+# retry. Under the nightly lock so a request never builds beside a nightly,
+# premarket or weekly run (ADR 060). `-E 0` makes "lock held" a clean exit,
+# so a busy tick is a skip rather than a failed unit every two minutes.
+Type=oneshot
+User={{USER}}
+WorkingDirectory={{REPO}}
+ExecStart=/usr/bin/flock -n -E 0 {{REPO}}/reports/nightly/nightly.lock {{REPO}}/.venv/bin/cscan ticker-requests
+# add-ticker stops itself at one hour; two requests per tick.
+RuntimeMaxSec=2h
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=capscan-ticker-requests

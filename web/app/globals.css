@@ -1068,6 +1068,117 @@ table.screen td.rail span[data-side="short"] {
   font-size: 11px;
 }
 
+/* ADR 212. The last row when the typed symbol is not tracked. Separated by
+ * a rule because it is an action, not a result. */
+.search-menu li.ask {
+  border-top: 1px solid var(--rule);
+}
+
+.search-menu li.ask .co {
+  color: var(--text);
+}
+
+/* The request popup: same panel as the menu it replaces, so it reads as the
+ * menu's next step rather than a modal from somewhere else. */
+.request {
+  position: absolute;
+  z-index: 21;
+  top: calc(100% + 4px);
+  left: 0;
+  width: 300px;
+  padding: 10px 12px;
+  background: var(--panel);
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  font-size: 12px;
+}
+
+.request p {
+  margin: 0 0 8px;
+}
+
+.request-head {
+  color: var(--text);
+}
+
+.request-note,
+.request-detail {
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+.request input {
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--ground);
+  border: 1px solid var(--rule);
+  border-radius: 2px;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12px;
+  padding: 4px 6px;
+  outline: none;
+}
+
+.request input:focus {
+  border-color: var(--long);
+}
+
+.request-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.request button {
+  font: inherit;
+  font-size: 12px;
+  padding: 3px 10px;
+  border-radius: 2px;
+  cursor: pointer;
+  border: 1px solid var(--long);
+  background: transparent;
+  color: var(--long);
+}
+
+.request button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.request button.request-quiet {
+  border-color: var(--rule);
+  color: var(--muted);
+}
+
+.request button:focus-visible,
+.request a:focus-visible {
+  outline: 1px solid var(--long);
+  outline-offset: 2px;
+}
+
+.request-error {
+  color: var(--flag);
+}
+
+.request-status a {
+  color: var(--long);
+  display: inline-block;
+  margin-bottom: 8px;
+}
+
+.request-status.s-failed p:first-child,
+.request-status.s-rejected p:first-child {
+  color: var(--flag);
+}
+
+@media (max-width: 480px) {
+  .request {
+    width: calc(100vw - 32px);
+  }
+}
+
 /* --- paged event rows --------------------------------------------------- */
 
 .sentinel td {

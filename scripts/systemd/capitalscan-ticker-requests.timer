@@ -1,0 +1,11 @@
+[Unit]
+Description=CapitalScan ticker requests, every two minutes (ADR 212)
+
+[Timer]
+OnCalendar=*:0/2
+# A missed tick is not worth catching up: the next one reads the same queue.
+Persistent=false
+Unit=capitalscan-ticker-requests.service
+
+[Install]
+WantedBy=timers.target
