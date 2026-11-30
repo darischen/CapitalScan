@@ -1111,6 +1111,17 @@ def _tables(cutoff: date, config_hash: str) -> tuple[SyncTable, ...]:
             ("config_hash", "ticker", "signal_date", "signal_type", "entry_kind"),
             exact_int_columns=EXACT_INT_COLUMNS["events"],
         ),
+        # **ADR 211: the cross-ticker count ships here, not on `events`.**
+        # A weekly that moves `cofire_count` on 5.9M events (2026-11-28) now
+        # moves ~44k rows of this table; the `modified_at` trigger ignores
+        # the events column, so those rows stay put. Shipped whole each run
+        # because it is small, and `skip_unchanged` makes an unchanged run a
+        # read. The serving views join it on the event's natural key.
+        SyncTable(
+            "event_cofire",
+            "SELECT * FROM event_cofire WHERE config_hash = :config_hash",
+            ("config_hash", "signal_date", "signal_type"),
+        ),
         SyncTable(
             "signal_reports",
             "SELECT * FROM signal_reports WHERE "

@@ -1100,6 +1100,24 @@ def finalize_cofire(engine: Engine, config_hash: str) -> int:
             ),
             {"config_hash": config_hash},
         )
+        # **The copy serving reads (ADR 211).** One row per (date, type),
+        # ~44k per generation, rebuilt whole in the same transaction as the
+        # UPDATE above so the two never disagree. `cscan sync` ships this
+        # table instead of the millions of event rows a moved count used to
+        # re-stamp, and the serving views join it.
+        conn.execute(
+            text("DELETE FROM event_cofire WHERE config_hash = :config_hash"),
+            {"config_hash": config_hash},
+        )
+        conn.execute(
+            text(
+                "INSERT INTO event_cofire (config_hash, signal_date, signal_type, cofire_count) "
+                "SELECT config_hash, signal_date, signal_type, count(DISTINCT ticker) "
+                "FROM events WHERE config_hash = :config_hash "
+                "GROUP BY config_hash, signal_date, signal_type"
+            ),
+            {"config_hash": config_hash},
+        )
         return result.rowcount or 0
 
 

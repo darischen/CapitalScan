@@ -2461,3 +2461,31 @@ few rows whatever the array holds. Never correlate a subquery against one;
 aggregate it into the join instead. And a killed sync leaves its last
 statement running on the Pi: check `pg_stat_activity` there after any
 timeout, as on 2026-11-17.
+
+## The post-weekly sync re-shipped 5.9M events for a count (2026-11-29)
+
+The 13:15 PT nightly on 2026-11-29 spent four hours in `sync` and systemd
+killed it at `RuntimeMaxSec=4h` (17:15). The 17:30 retry sat in the same
+step, one `INSERT INTO events` on the Pi reading from disk for over an hour.
+Nothing was blocked. A normal sync is 3.5 minutes.
+
+Cause: the 2026-11-28 weekly's `finalize_cofire` moved `cofire_count` on
+5,893,689 events, after the 2026-11-23 split repairs changed MNST, APH and
+CTVA history. The `modified_at` trigger stamped every one, and the
+incremental sync re-ships stamped rows. ADR 211 moves the count serving
+reads into `event_cofire` (~44k rows) and has the trigger ignore the events
+column.
+
+Recovery, by hand: `sudo systemctl stop capitalscan-nightly`, end the Pi's
+orphaned insert with `pg_terminate_backend`, mark the two `running` sync
+rows `failed`, then run the sync with no cap and the nightly lock held so
+the 05:30 premarket run exits at its flock instead of overlapping:
+
+    sudo systemd-run --unit=capitalscan-manual-sync --uid=daris --gid=daris \
+      --working-directory=/home/daris/CapitalScan -E HOME=/home/daris \
+      /usr/bin/flock -n reports/nightly/nightly.lock \
+      /home/daris/CapitalScan/.venv/bin/cscan sync --incremental
+
+**Check `weekly: finalize — cofire_count written on N rows` in the weekly
+journal before Saturday's nightly.** Before ADR 211 is deployed, anything
+over about a million rows will not fit the nightly's cap.
