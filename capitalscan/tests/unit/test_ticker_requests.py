@@ -181,3 +181,21 @@ def test_detail_keeps_the_end_of_long_output() -> None:
     out = tr.tail(long)
     assert out.endswith("the verdict")
     assert len(out) <= tr.DETAIL_CHARS + 1
+
+
+def test_a_mistyped_symbol_gets_a_plain_sentence() -> None:
+    serving = _Engine(queue=[(1, "ZZQXNOPE")])
+    noisy = chr(10).join(
+        [
+            "HTTP Error 404: Quote not found",
+            "error: Yahoo has no bars in the last 14 days for ZZQXNOPE. Nothing was written.",
+            "['ZZQXNOPE']: possibly delisted; no timezone found",
+        ]
+    )
+    outcomes, _ = _run(serving, exit_code=1, output=noisy)
+    assert outcomes[0].detail == "Yahoo has no recent prices for ZZQXNOPE. Check the spelling."
+
+
+def test_other_failures_keep_the_commands_own_tail() -> None:
+    assert tr.summarize("X", 1, "error: something else") == "error: something else"
+    assert tr.summarize("X", 0, "add-ticker: done") == "add-ticker: done"
