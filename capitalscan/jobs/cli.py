@@ -4664,5 +4664,46 @@ def preflight() -> None:
         console.print("[green]preflight ok[/green]")
 
 
+@app.command("ticker-requests")
+def ticker_requests_cmd(
+    limit: int = typer.Option(2, help="Requests to take this run"),
+) -> None:
+    """Build the tickers requested from the site (ADR 212).
+
+    Reads serving's `ticker_requests`, runs `add-ticker SYM --ship` for each
+    pending one, and writes the outcome back. A timer on `wivie` runs this
+    every two minutes under the nightly lock; a request made while another
+    job runs stays pending until that job ends.
+    """
+    from capitalscan.core import training
+    from capitalscan.jobs import db_io
+    from capitalscan.jobs import sync as sync_mod
+    from capitalscan.jobs import ticker_requests as tr
+    from capitalscan.jobs.fetch import yahoo
+
+    def quote_type(symbol: str) -> str | None:
+        # An unknown symbol is the probe's call, not this one's: a failed
+        # lookup means "not known to be a fund", and add-ticker then refuses.
+        try:
+            return str(yahoo._download_info(symbol).get("quoteType") or "") or None
+        except Exception:  # noqa: BLE001 - see above
+            return None
+
+    research = db_io.get_engine()
+    outcomes = tr.process(
+        sync_mod.serving_engine(),
+        research,
+        jobs_running=lambda: list(_jobs_running(research)),
+        quote_type=quote_type,
+        etf_tickers=frozenset(training.ETF_TICKERS),
+        limit=limit,
+    )
+    for o in outcomes:
+        last = (o.detail.splitlines() or [""])[-1]
+        console.print(f"ticker-requests: {o.symbol} {o.status}: {last}")
+    if not outcomes:
+        console.print("ticker-requests: nothing to do")
+
+
 if __name__ == "__main__":
     app()

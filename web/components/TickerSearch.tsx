@@ -4,6 +4,9 @@ import { useEffect, useId, useRef, useState } from "react";
 
 import { mcap } from "@/lib/format";
 import type { TickerHit } from "@/lib/ticker";
+import { normalizeSymbol } from "@/lib/tickerSymbol";
+
+import TickerRequest from "./TickerRequest";
 
 /**
  * Type-ahead in the ticker page's header, and in the home page's status
@@ -34,6 +37,7 @@ export default function TickerSearch() {
   const [hits, setHits] = useState<TickerHit[]>([]);
   const [active, setActive] = useState(0);
   const [open, setOpen] = useState(false);
+  const [requesting, setRequesting] = useState<string | null>(null);
 
   useEffect(() => {
     const q = term.trim();
@@ -89,7 +93,7 @@ export default function TickerSearch() {
   const onKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      setActive((i) => Math.min(i + 1, hits.length - 1));
+      setActive((i) => Math.min(i + 1, rows - 1));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       setActive((i) => Math.max(i - 1, 0));
@@ -98,6 +102,10 @@ export default function TickerSearch() {
       // The highlighted row, or — when nothing matched — whatever was
       // typed. `/ticker/ZZZZ` renders the not-found state, which is a
       // better answer than a key that does nothing.
+      if (offer && active === hits.length) {
+        ask(offer);
+        return;
+      }
       const pick = hits[active]?.ticker ?? term.trim().toUpperCase();
       if (pick) go(pick);
     } else if (e.key === "Escape") {
@@ -105,7 +113,19 @@ export default function TickerSearch() {
     }
   };
 
-  const show = open && hits.length > 0;
+  // **Offer "Request" only for a symbol search does not already have**
+  // (ADR 212). An exact hit means the name is tracked, so the row would
+  // queue a no-op; a partial match ("CRS" for CRSR) still offers it,
+  // because the typed symbol itself is not in the list.
+  const typed = normalizeSymbol(term);
+  const offer = typed !== null && !hits.some((h) => h.ticker === typed) ? typed : null;
+  const rows = hits.length + (offer ? 1 : 0);
+  const show = open && rows > 0;
+
+  const ask = (sym: string) => {
+    setOpen(false);
+    setRequesting(sym);
+  };
 
   return (
     <div className="search" ref={box}>
@@ -157,7 +177,27 @@ export default function TickerSearch() {
               <span className="cap num">{mcap(h.mcapUsd)}</span>
             </li>
           ))}
+          {offer && (
+            <li
+              id={`${listId}-${hits.length}`}
+              role="option"
+              aria-selected={active === hits.length}
+              className={`ask${active === hits.length ? " on" : ""}`}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                ask(offer);
+              }}
+              onMouseEnter={() => setActive(hits.length)}
+            >
+              <span className="sym num">{offer}</span>
+              <span className="co">Request this ticker</span>
+            </li>
+          )}
         </ul>
+      )}
+
+      {requesting && (
+        <TickerRequest symbol={requesting} onClose={() => setRequesting(null)} />
       )}
     </div>
   );

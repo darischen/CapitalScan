@@ -270,6 +270,7 @@ with a fifth promotion check and a kill criterion of its own fixed in advance.
 | 209 | `cell_stats` takes its interval from a month x cluster robust variance, inflated by a placebo factor | **Decided 2026-11-18 (owner).** Amends 166, supersedes 098's `k_bar` for `cell_stats`, restates 112 (holds: 0 validate survivors). Migration `d7e3b1a94c52`. No `config_hash` move |
 | 210 | Corrupt forward-log rows are excluded by a separate table, never edited | **Decided 2026-11-24 (owner).** 50 predictions scored or resolved on corrupt prices: EMBJ (split repair divided its history by 4 nine times, returns to 17,892), SNDK (partial vendor adjustment), MNST, APH and CTVA (unadjusted splits in Aug-Sep). `forward_log_exclusions` holds one row per prediction with a reason, `run_id` and `git_sha`; `predictions` and `outcomes` are untouched (ADR 029, ADR 195). Every reader that measures the model filters on it. Ids are named by hand from an audit against current bars, never matched by rule. Migration `a3c9e1f7b204`. No `config_hash` move |
 | 211 | `cofire_count` reaches serving through its own table, and a moved count stops re-shipping events | **Decided 2026-11-29 (owner).** The 2026-11-28 weekly moved `cofire_count` on 5,893,689 events after the MNST, APH and CTVA split repairs; the `modified_at` trigger stamped each and the nightly sync ran past `RuntimeMaxSec=4h` twice. `event_cofire` (~44k rows per generation) carries the count to serving, `finalize_cofire` rebuilds it, the trigger ignores `events.cofire_count`, and `v_screen`, `v_screen_live` and `v_watchlist` join it. Research readers are unchanged. Migration `d5e81c3a7f02`. No `config_hash` move |
+| 212 | The site can request a ticker, behind a server-checked password | **Decided 2026-11-30 (owner).** Search offers "Request this ticker" for an untracked symbol. The password is checked on the server against a scrypt hash in the Pi's `.env.local`; failures are rate-limited per client and globally. The write uses its own role with `SELECT, INSERT` on serving's `ticker_requests` only. `cscan ticker-requests` on `wivie` drains the queue every two minutes under the nightly lock, defers while a job runs, rejects unlisted funds, and runs `add-ticker --ship`. Migration `e9c47a1b3d26`. No `config_hash` move |
 
 ---
 
@@ -11371,3 +11372,43 @@ of them, so no rewrite is HOT. The sync's unchanged-row check now ignores
 `cofire_count` on `events` only (`sync._skip_compare`). A row whose only
 change is the count is read and left alone, and a row with any other change
 still ships whole. `event_cofire` compares the column as before.
+
+## 212. The site can request a ticker, behind a server-checked password
+
+Status: Decided 2026-11-30 (owner). Migration `e9c47a1b3d26`. No
+`config_hash` move. The web app's first write; ADR 118 (routes read the
+views) stands for every other route.
+
+The problem. A name outside the seed (CRSR, 2026-11-24) could only be added
+by someone with a shell on `wivie` running `cscan add-ticker`. The owner
+wants to ask for one from the search box, at any hour, without the public
+Funnel letting anyone else do it.
+
+Decision.
+
+1. Search offers "Request this ticker" when the typed symbol is not
+   tracked. The popup takes a password and nothing else.
+2. `POST /api/ticker-requests` checks the password on the server against
+   a scrypt hash in `TICKER_REQUEST_PASSWORD_HASH`. Only the hash is
+   stored, in the Pi's `.env.local`; the plain text is in no file, no
+   repository and no memory. A missing or malformed hash fails closed.
+3. Five wrong passwords per client per hour, twenty from everyone, and
+   twenty accepted requests per hour. A blocked client is told so before
+   its password is checked.
+4. The write goes through its own role (`DATABASE_URL_REQUESTS`) with
+   `SELECT, INSERT` on `ticker_requests` only. The site's read-only role
+   stays read-only.
+5. `ticker_requests` lives on serving. One open request per symbol, by a
+   partial unique index.
+6. `cscan ticker-requests` on `wivie`, every two minutes under the nightly
+   lock, takes up to two pending rows: it defers while another job runs
+   (ADR 060), marks a ticker research already has `done`, rejects a fund
+   or index `ETF_TICKERS` does not list (ADR 147, 154, 208: added as a
+   company it could reach `in_trade` and training), and otherwise runs
+   `add-ticker SYM --ship` and records the exit and its last lines.
+7. The popup polls the request and links to the ticker when it is built.
+
+What it does not do. It cannot add a fund: that still needs the two lists
+changed in a PR. It does not bias statistics: a requested name joins
+training only if it passes the same `in_trade` criteria as every other
+ticker, and most requested names, like CRSR, fail the market-cap floor.

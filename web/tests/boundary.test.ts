@@ -280,6 +280,7 @@ describe("the client boundary", () => {
       "components/ScreenCell.tsx",
       "components/ScrollRegion.tsx",
       "components/TickerChart.tsx",
+      "components/TickerRequest.tsx",
       "components/TickerSearch.tsx",
       "components/TouchNotes.tsx",
     ]);
