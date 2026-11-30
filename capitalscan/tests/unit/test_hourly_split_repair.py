@@ -23,10 +23,10 @@ import pytest
 from capitalscan.jobs import cli, ingest
 
 
-def _hourly(day: str, high: float) -> list[dict]:
+def _hourly(day: str, high: float, ticker: str = "SOXX") -> list[dict]:
     return [
         {
-            "ticker": "SOXX",
+            "ticker": ticker,
             "ts": pd.Timestamp(f"{day} {h}:30", tz="UTC"),
             "open": high - 1,
             "high": high,
@@ -117,14 +117,70 @@ def test_a_day_with_no_daily_bar_is_never_divided(wired: dict[str, Any]) -> None
     assert _run(wired).rows_written == 0
 
 
-def test_a_result_that_disagrees_with_the_daily_bar_is_refused(wired: dict[str, Any]) -> None:
-    """DD: the factor compounds two splits the daily series does not."""
+def test_a_day_near_no_known_factor_is_refused(wired: dict[str, Any]) -> None:
+    """0.353 is none of 1, 2.39, 1/3, their product or a reciprocal."""
     wired["splits"] = [("DD", date(2025, 11, 3), 2.39), ("DD", date(2026, 6, 24), 1 / 3)]
     wired["stored"] = [dict(r, ticker="DD") for r in _hourly("2025-10-30", 30.0)]
     wired["daily"] = [("DD", date(2025, 10, 30), 85.0, 80.0)]
     report = _run(wired)
     assert wired["written"] == []
     assert "1 day(s) left as stored" in report.notes
+
+
+def test_a_spin_off_ratio_near_one_is_divided(wired: dict[str, Any]) -> None:
+    """SPGI: 447 days at 1.057 for a ratio of 1.057, which the 0.10 margin
+    could neither resolve nor refuse."""
+    wired["splits"] = [("SPGI", date(2026, 7, 1), 1.057)]
+    wired["stored"] = _hourly("2026-03-02", 528.5, "SPGI")
+    wired["daily"] = [("SPGI", date(2026, 3, 2), 500.0, 490.0)]
+    _run(wired)
+    (_, frame, _), *_ = wired["written"]
+    assert frame["high"].tolist() == [500.0, 500.0, 500.0]
+
+
+def test_an_unadjusted_spin_off_day_never_passes_as_agreeing(wired: dict[str, Any]) -> None:
+    """1.057 sat within the old 0.10 agreement margin of 1.0. A 1.03 day
+    matches neither 1.0 nor 1.057 at the repair tolerance."""
+    wired["splits"] = [("SPGI", date(2026, 7, 1), 1.057)]
+    wired["stored"] = _hourly("2026-03-02", 515.0, "SPGI")
+    wired["daily"] = [("SPGI", date(2026, 3, 2), 500.0, 490.0)]
+    report = _run(wired)
+    assert wired["written"] == []
+    assert "1 day(s) left as stored" in report.notes
+
+
+def test_a_day_adjusted_for_one_split_of_two_takes_the_other(wired: dict[str, Any]) -> None:
+    """DD 2025-10-02 to 10-31 read 0.3333: the 2.39 applied, the 1-for-3 not."""
+    wired["splits"] = [("DD", date(2025, 11, 3), 2.39), ("DD", date(2026, 6, 24), 1 / 3)]
+    wired["stored"] = _hourly("2025-10-02", 30.0, "DD")
+    wired["daily"] = [("DD", date(2025, 10, 2), 90.0, 85.0)]
+    _run(wired)
+    (_, frame, _), *_ = wired["written"]
+    assert frame["high"].tolist() == [90.0, 90.0, 90.0]
+
+
+def test_a_day_divided_twice_is_multiplied_back(wired: dict[str, Any]) -> None:
+    """PANW read 0.500 for the six sessions before its 2-for-1."""
+    wired["splits"] = [("PANW", date(2024, 12, 16), 2.0)]
+    wired["stored"] = _hourly("2024-12-06", 100.0, "PANW")
+    wired["daily"] = [("PANW", date(2024, 12, 6), 200.0, 195.0)]
+    _run(wired)
+    (_, frame, _), *_ = wired["written"]
+    assert frame["high"].tolist() == [200.0, 200.0, 200.0]
+
+
+def test_the_factors_cover_subsets_and_single_reciprocals() -> None:
+    factors = {round(f, 6) for f in ingest._repair_factors([1.061, 0.9535])}
+    assert factors == {
+        1.0,
+        1.061,
+        0.9535,
+        round(1.061 * 0.9535, 6),
+        round(1 / 1.061, 6),
+        round(1 / 0.9535, 6),
+    }
+    assert ingest._repair_factors([]) == {1.0}
+    assert len(ingest._repair_factors([2.0, 0.5])) == 3  # 2 x 0.5 is 1.0, 1/2 is 0.5
 
 
 def test_nightly_repairs_after_actions_and_before_the_backtest() -> None:

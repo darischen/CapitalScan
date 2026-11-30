@@ -12,6 +12,8 @@ from collections.abc import Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
+from itertools import combinations
+from math import prod
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -873,6 +875,67 @@ def _read_daily_range(
         return pd.read_sql(text(sql), conn, params=params)  # type: ignore[arg-type]
 
 
+def _repair_factors(pending: Sequence[float]) -> set[float]:
+    """Every divisor a stored day before `pending` splits could need.
+
+    1.0 for a day already adjusted for all of them, the product of any
+    subset for a day the vendor adjusted for the rest (HON read 0.953 from
+    2025-09-30 to 10-29: the 1.061 of 10-30 applied, the 0.9535 of
+    2026-06-29 not), and the reciprocal of one ratio for a day divided
+    twice (PANW read 0.500 for the six sessions before its 2-for-1 of
+    2024-12-16). Keyed on the rounded value so two subsets with one product
+    count once, and kept exact so 1/3 divides to 90.0, not 90.0001.
+    """
+    candidates = [1.0, *(1.0 / r for r in pending)]
+    for k in range(1, len(pending) + 1):
+        candidates.extend(prod(subset) for subset in combinations(pending, k))
+    return set({round(f, 6): f for f in candidates}.values())
+
+
+def _repair_divisors(
+    stored: pd.DataFrame, splits: pd.DataFrame, daily: pd.DataFrame
+) -> tuple[pd.Series, set]:
+    """Per-row divisor for `run_hourly_split_repair`, plus the unmatched days.
+
+    A day's observed ratio is its stored hourly high over its daily high.
+    It takes the one factor from `_repair_factors` within
+    `repair_match_tolerance` of that ratio. A day near none, or near two,
+    keeps divisor 1.0 and, when it sits off 1.0, is returned as unmatched:
+    CRWD's 1.037 of 2026-06-04 is a bad hourly bar, not a split, and
+    dividing it by anything would invent a price (invariant 4).
+
+    `_split_adjustment_factor` serves the fetch path and stays as it is: it
+    decides between two hypotheses, 1.0 and the full product, at a 0.10
+    margin. That cannot separate a spin-off's 1.057 from 1.0, and it has no
+    hypothesis for a day adjusted for one split of two.
+    """
+    tol = DEFAULT_HOURLY_SPLIT_DETECTION.repair_match_tolerance
+    ratios = pd.to_numeric(splits["ratio"], errors="coerce")
+    valid = ratios.notna() & (ratios > 0)
+    ex_dates = list(pd.to_datetime(splits.loc[valid, "ex_date"]).dt.date)
+    valid_ratios = [float(r) for r in ratios[valid]]
+
+    row_day = pd.to_datetime(stored["ts"]).dt.date
+    day_high = stored.groupby(row_day)["high"].max()
+    daily_high = daily.set_index("d")["high"]
+
+    by_day: dict = {}
+    unmatched: set = set()
+    for d, hh in day_high.items():
+        dh = daily_high.get(d)
+        if dh is None or pd.isna(dh) or dh <= 0 or hh <= 0:
+            continue
+        observed = hh / dh
+        pending = [r for ex, r in zip(ex_dates, valid_ratios) if ex > d]  # type: ignore[operator]
+        near = [f for f in _repair_factors(pending) if abs(observed / f - 1.0) <= tol]
+        if len(near) == 1:
+            by_day[d] = near[0]
+        elif abs(observed - 1.0) > tol:
+            unmatched.add(d)
+    divisor = row_day.map(lambda d: by_day.get(d, 1.0)).astype("float64")
+    return divisor, unmatched
+
+
 #: Every split with a stored hourly bar before its ex-date.
 _REPAIR_SPLITS_SQL = (
     "SELECT c.ticker, c.ex_date, c.ratio FROM corporate_actions c "
@@ -904,12 +967,18 @@ def run_hourly_split_repair(engine: Engine | None = None) -> IngestReport:
     Yahoo serves 730 days of hourly bars, so a refetch cannot reach the
     oldest of them. This repairs them where they are.
 
-    **Safe to run on bars already adjusted.** `_split_adjustment_factor`
-    scores each day against its daily bar: a day near 1.0 is left as it is,
-    a day near the split factor is divided, and a day between the two is
-    left untouched and counted. So a second run changes nothing. A day
-    with no daily bar is dropped from the input first: the fetch path
-    divides such a day naively, which on a stored bar could adjust it twice.
+    **Safe to run on bars already adjusted.** `_repair_divisors` snaps each
+    day to the one known factor its ratio to the daily bar sits on: 1.0 is
+    left as it is, a split's factor is divided, and a day near none is left
+    untouched and counted. So a second run changes nothing. A day with no
+    daily bar is dropped from the input first, never divided.
+
+    **Spin-offs, partial and double adjustment since 2026-11-29.** The first
+    run left SPGI, CMCSA, HON and LEN 3% to 7% high on 1,034 days, because a
+    spin-off ratio near 1.0 never cleared the fetch path's 0.10 margin, and
+    DD, HON and PANW on 50 days the vendor had adjusted for one split of two
+    or the fetch had divided twice. The repair now matches at
+    `repair_match_tolerance` against every subset product and reciprocal.
 
     Volume stays as stored, as the fetch path leaves it.
     """
@@ -944,21 +1013,20 @@ def run_hourly_split_repair(engine: Engine | None = None) -> IngestReport:
             stored = stored.loc[day.isin(set(daily["d"]))].reset_index(drop=True)
             if stored.empty:
                 continue
-            adjusted, unresolved = _back_adjust_hourly(stored, ticker_splits, daily)
-            # **Written only where the result agrees with the daily bar.**
-            # The factor compounds every split, and a daily series need not:
-            # DD's 2.39 of 2025-11-03 and 1-for-3 of 2026-06-24 took 23 days
-            # from 0.353x to 0.418x, wrong both ways. A day whose adjusted
-            # high is not within the detection margin of its daily high is
-            # left as stored and counted with the unresolved ones.
+            divisor, unmatched = _repair_divisors(stored, ticker_splits, daily)
+            unresolved_days += len(unmatched)
+            adjusted = stored.copy()
+            for col in ("open", "high", "low", "close"):
+                adjusted[col] = (stored[col] / divisor).round(4)
+            # **Written only where the result agrees with the daily bar**,
+            # at the same tolerance the divisor was matched at. The 0.10
+            # margin this used until 2026-11-29 let an unadjusted 1.057 day
+            # pass as agreeing.
             adj_day = pd.to_datetime(adjusted["ts"]).dt.date
             ratio = adjusted.groupby(adj_day)["high"].max() / daily.set_index("d")["high"]
-            margin = DEFAULT_HOURLY_SPLIT_DETECTION.resolution_margin
-            agrees = set(ratio.index[(ratio - 1.0).abs() <= margin])
-            moved = adjusted["close"].ne(stored["close"].round(4))
-            refused = moved & ~(adj_day.isin(agrees) & ~adjusted["ts"].isin(unresolved["ts"]))
-            unresolved_days += int(adj_day[refused].nunique())
-            changed = moved & ~refused
+            tol = DEFAULT_HOURLY_SPLIT_DETECTION.repair_match_tolerance
+            agrees = set(ratio.index[(ratio - 1.0).abs() <= tol])
+            changed = divisor.ne(1.0) & adj_day.isin(agrees)
             if not changed.any():
                 continue
             rows = adjusted.loc[changed].assign(
@@ -977,7 +1045,7 @@ def run_hourly_split_repair(engine: Engine | None = None) -> IngestReport:
         report.notes = (
             f"{report.rows_written} hourly bar(s) re-adjusted across {len(repaired)} ticker(s)"
             + (f": {', '.join(repaired[:15])}" if repaired else "")
-            + f"; {unresolved_days} day(s) left as stored, between adjusted and not"
+            + f"; {unresolved_days} day(s) left as stored, matching no known factor"
         )
         console.print(f"hourly split repair: {report.notes}")
     return report
