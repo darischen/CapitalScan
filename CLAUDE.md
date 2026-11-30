@@ -24,7 +24,10 @@ expansion to other markets and more ETFs is in `BACKLOG.md`.
 **Add a ticker with `cscan add-ticker SYM` on `wivie`** (since 2026-11-03).
 A fund or index takes `--etf` and must first be in both `ETF_TICKERS` and
 `SEC_NON_FILER_TICKERS` (ADR 147, ADR 154). The next nightly finishes the
-job and ships it to serving. → `OPERATIONS.md`
+job and ships it to serving, or **`--ship` sends it now, safe in market
+hours** (since 2026-11-29): a scoped sync that resets no sequence and
+writes `universe` last, and a poller that re-reads its list each tick. →
+`OPERATIONS.md`
 
 ---
 

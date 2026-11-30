@@ -59,7 +59,7 @@ from __future__ import annotations
 
 import logging
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from string import Formatter
 from typing import Any
@@ -1225,6 +1225,62 @@ def _tables(cutoff: date, config_hash: str) -> tuple[SyncTable, ...]:
 #: Rows per streamed read. 500k of `events`' 85 columns is a few hundred
 #: MB, well inside any sane headroom, while keeping the number of `COPY`
 #: round trips per table in the tens rather than the thousands.
+# The tickers `run_ticker_sync` ships, bound once per query.
+_ONLY_TICKERS = "ANY(CAST(:only_tickers AS text[]))"
+
+
+def _ticker_tables(cutoff: date, config_hash: str) -> tuple[SyncTable, ...]:
+    """The per-ticker slice of `_tables`, for `run_ticker_sync`.
+
+    **Derived from `_tables`, not restated.** Each query is the full sync's
+    own, wrapped in a filter on the ticker, so the two cannot drift apart
+    on columns, exact-int handling, remaps or keys. `runs` has no ticker
+    column and is the one query written here: the runs behind the shipped
+    events, which `events.run_id` references by foreign key.
+
+    **`universe` is moved to the end.** Search reads `v_universe`, which
+    joins `universe` to `tickers`, so a ticker is findable only once its
+    universe rows land. Every other table is written first, so a ship that
+    dies halfway leaves a ticker nobody finds rather than one that looks
+    complete with half its rows. Foreign keys allow it: `bars` and
+    `universe` reference `tickers`, `events` references `runs`, and nothing
+    references `universe`.
+
+    **What is left out, and why.** `serving_config` is the cutover (ADR
+    115). `trading_days` and `market_days` already cover every date a new
+    ticker's bars carry. `cell_stats`, `benchmarks`, `signal_reports`,
+    `outcomes`, `forward_log_exclusions` and `positions` are not per ticker,
+    and the nightly ships them.
+    """
+    full = {t.name: t for t in _tables(cutoff, config_hash)}
+
+    def scoped(name: str, column: str = "ticker") -> SyncTable:
+        table = full[name]
+        sql = f"SELECT * FROM ({table.sql}) s WHERE s.{column} = {_ONLY_TICKERS}"
+        return replace(table, sql=sql)
+
+    runs = replace(
+        full["runs"],
+        sql=(
+            "SELECT * FROM runs WHERE run_id IN ("
+            "  SELECT DISTINCT run_id FROM events"
+            "   WHERE config_hash = :config_hash AND entry_kind IN ('next_open', 'touch')"
+            f"    AND signal_date >= :cutoff AND run_id IS NOT NULL AND ticker = {_ONLY_TICKERS})"
+        ),
+    )
+    return (
+        scoped("tickers"),
+        scoped("bars"),
+        scoped("indicators"),
+        runs,
+        scoped("events"),
+        # `src_event_ticker` is the helper column the full query already
+        # selects from the joined event for the outbound remap.
+        scoped("predictions", column="src_event_ticker"),
+        scoped("universe"),
+    )
+
+
 _CHUNK_ROWS = 500_000
 
 logger = logging.getLogger(__name__)
@@ -2407,6 +2463,92 @@ def run_sync(
                 config_hash,
             )
     return SyncReport(rows=rows, pruned=pruned)
+
+
+def run_ticker_sync(
+    tickers: list[str],
+    source: Engine | None = None,
+    target: Engine | None = None,
+    sp: ServingParams | None = None,
+    today: date | None = None,
+    config_hash: str | None = None,
+) -> SyncReport:
+    """Ship the named tickers to serving, safe to run while the poller writes.
+
+    `add-ticker --ship` calls this so a new name reaches the site minutes
+    after research builds it. Every row it ships is one the nightly's
+    `run_sync` would ship for these tickers, and the next nightly re-sends
+    them unchanged, so the two converge.
+
+    **Differences from `run_sync`, each because the poller may be live:**
+
+    - **No `_reset_sequences`, at either end.** It calls `setval(seq,
+      max(id))`, which moves a sequence backwards past an id the poller has
+      drawn and not yet committed, and the poller's next insert collides.
+      No table here needs it. `events.id` is dropped by `_prepare_chunk`, so
+      serving assigns its own (ADR 163), and every `predictions.id` from
+      research sits below `serving_id_floor`, where serving never mints.
+    - **No `serving_config` write and no pin.** That row is the cutover
+      (ADR 115).
+    - **No prune.** It deletes by research's records across every ticker,
+      which is the nightly's job.
+    - **`universe` last** (`_ticker_tables`), so search finds the ticker
+      only once everything else has landed.
+
+    The poller cannot be writing these rows: it polls what `universe` names
+    on serving, and these tickers are not there until the last write.
+    """
+    wanted = sorted({t.strip().upper() for t in tickers if t.strip()})
+    if not wanted:
+        raise ValueError("run_ticker_sync needs at least one ticker")
+    source = source or db_io.get_engine()
+    target = target or serving_engine()
+    _refuse_self_sync(source, target)
+    cutoff = cutoff_date(sp, today)
+
+    rows: dict[str, int] = {}
+    with run_job(source, "sync_tickers", {"tickers": wanted, "cutoff": str(cutoff)}) as report:
+        if config_hash is None:
+            with source.connect() as conn:
+                config_hash = conn.execute(
+                    text("SELECT current_setting('capitalscan.default_config_hash', true)")
+                ).scalar_one()
+        # Every bound unset: each table ships whole from the cutoff, for
+        # these tickers only. The full sync's queries take these names.
+        params: dict[str, Any] = {
+            "cutoff": cutoff,
+            "config_hash": config_hash,
+            "only_tickers": wanted,
+            **dict.fromkeys(BOUND_KEYS),
+            "events_modified_since": None,
+            **{param: [] for param in BACKFILL_TABLES.values()},
+        }
+        # One read-only snapshot, as in `run_sync`, for the same reason: a
+        # ticker with events and no bars is a state research never held.
+        with source.connect().execution_options(isolation_level="REPEATABLE READ") as snapshot:
+            snapshot.execute(text("SET TRANSACTION READ ONLY"))
+            snapshot = snapshot.execution_options(stream_results=True)
+            for table in _ticker_tables(cutoff, str(config_hash)):
+                chunks = pd.read_sql(
+                    text(table.sql),
+                    snapshot,
+                    params=params,
+                    chunksize=_CHUNK_ROWS,
+                )
+                copied = 0
+                for chunk in chunks:
+                    copied += db_io.copy_upsert(
+                        target,
+                        table.name,
+                        _prepare_chunk(chunk, target, table),
+                        list(table.key),
+                        skip_unchanged_ignoring=SYNC_SKIP_COMPARE,
+                    )
+                rows[table.name] = copied
+        report.rows_written = sum(rows.values())
+        report.tickers = wanted
+        report.notes = ", ".join(f"{k}={v}" for k, v in rows.items())
+    return SyncReport(rows=rows)
 
 
 def _pin_config_hash(target: Engine, config_hash: str) -> None:

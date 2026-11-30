@@ -19,6 +19,7 @@ import typer
 from capitalscan.core import training
 from capitalscan.core.config import Config
 from capitalscan.jobs import cli, compute, db_io, ingest
+from capitalscan.jobs import sync as sync_mod
 from capitalscan.jobs.fetch import yahoo
 from capitalscan.research import path_backfill as path_backfill_mod
 from capitalscan.research.path_backfill import PathBackfillReport
@@ -26,6 +27,8 @@ from capitalscan.research.path_backfill import PathBackfillReport
 QUARTERS = ["2010Q1", "2010Q2", "2026Q2"]
 # Symbols the stubbed Yahoo probe returns no bars for.
 UNKNOWN_SYMBOLS = {"NOPE", "ZZQX"}
+# What the stubbed `_nightly_end` answers: the last closed session.
+LAST_CLOSED = date(2026, 11, 25)
 
 
 @pytest.fixture
@@ -77,6 +80,11 @@ def calls(monkeypatch) -> list:
     monkeypatch.setattr(
         path_backfill_mod, "run_path_backfill", rec("run_path_backfill", PathBackfillReport())
     )
+    monkeypatch.setattr(cli, "_nightly_end", lambda engine, now_et: LAST_CLOSED)
+    monkeypatch.setattr(cli, "_score_from_artifact", rec("score", "scored 3"))
+    monkeypatch.setattr(
+        sync_mod, "run_ticker_sync", rec("run_ticker_sync", sync_mod.SyncReport(rows={"bars": 9}))
+    )
     return log
 
 
@@ -84,8 +92,10 @@ def _names(log: list) -> list[str]:
     return [name for name, _, _ in log if name not in ("run_job", "probe")]
 
 
-def _run(symbols: str, etf: bool = False, force: bool = False, probe: bool = True) -> None:
-    cli.add_ticker(symbols=symbols, etf=etf, lookback=8500, force=force, probe=probe)
+def _run(
+    symbols: str, etf: bool = False, force: bool = False, probe: bool = True, ship: bool = False
+) -> None:
+    cli.add_ticker(symbols=symbols, etf=etf, lookback=8500, force=force, probe=probe, ship=ship)
 
 
 def test_a_fund_runs_every_step_in_order(calls):
@@ -222,11 +232,13 @@ def test_the_probe_asks_for_a_recent_window_so_the_cache_never_answers(calls):
     (args,) = [a for n, a, _ in calls if n == "probe"]
     tickers, start, end = args
     assert tickers == ["ZZZZ"]
-    assert end == date.today()
+    assert end == LAST_CLOSED
     assert (end - start).days == cli.ADD_TICKER_PROBE_DAYS
-    # `_window_is_recent` bypasses the fetch cache for such a window, so an
-    # empty answer cached from an earlier typo cannot refuse a real symbol.
-    assert yahoo._window_is_recent(tickers, start, end)
+    # The window ends at the last closed session, at most four days back
+    # (the Wednesday close before Thanksgiving, read on Sunday). Inside
+    # `RECENT_WINDOW_DAYS` the fetch cache is bypassed, so an empty answer
+    # cached from an earlier typo cannot refuse a real symbol.
+    assert yahoo.RECENT_WINDOW_DAYS > 4
 
 
 def test_no_probe_lets_a_retired_symbol_through(calls):
@@ -234,3 +246,39 @@ def test_no_probe_lets_a_retired_symbol_through(calls):
 
     assert not [n for n, _, _ in calls if n == "probe"]
     assert "run_path_backfill" in _names(calls)
+
+
+def test_every_fetch_and_build_ends_at_the_last_closed_session(calls):
+    # Run mid-session, `date.today()` asked Yahoo for a bar still forming,
+    # and indicators and events were then computed from it: bands the
+    # poller would read as t-1 while they described t (invariant 3).
+    _run("ZZZZ")
+
+    by_name = {n: (a, k) for n, a, k in calls}
+    assert by_name["probe"][0][2] == LAST_CLOSED
+    assert by_name["run_bars_daily"][0][2] == LAST_CLOSED
+    assert by_name["run_bars_hourly"][0][2] == LAST_CLOSED
+    assert by_name["run_actions"][1]["end"] == LAST_CLOSED
+    assert by_name["run_indicators"][0][2] == LAST_CLOSED
+    assert by_name["run_events"][0][2] == LAST_CLOSED
+
+
+def test_without_ship_nothing_is_scored_or_shipped(calls):
+    _run("ZZZZ")
+    assert "score" not in _names(calls)
+    assert "run_ticker_sync" not in _names(calls)
+
+
+def test_ship_scores_then_ships_the_named_tickers_last(calls):
+    _run("ZZZZ,VGT", ship=True)
+
+    names = _names(calls)
+    assert names[-2:] == ["score", "run_ticker_sync"]
+    (ship_args,) = [a for n, a, _ in calls if n == "run_ticker_sync"]
+    assert ship_args[0] == ["ZZZZ", "VGT"]
+
+
+def test_a_refused_symbol_ships_nothing(calls):
+    with pytest.raises(typer.Exit):
+        _run("NOPE", ship=True)
+    assert _names(calls) == []
