@@ -967,6 +967,21 @@ class HourlySplitDetection:
 
     resolution_margin: float = 0.10
 
+    #: **How close a stored day must sit to a known factor for
+    #: `jobs.ingest.run_hourly_split_repair` to snap it there**, as
+    #: `|observed / factor - 1|`. The repair reads stored bars, not a fresh
+    #: fetch, so it can afford a test 20x tighter than `resolution_margin`.
+    #: Measured on `wivie` 2026-11-29 over 324,710 full trading days with no
+    #: split pending: the day-high ratio to daily deviates by p50 0.0000,
+    #: p99 0.0018, p99.9 0.0121. The segments the 0.10 margin could not
+    #: resolve sat on their factor to three decimals: SPGI 447 days at
+    #: 1.057 for a ratio of 1.057, CMCSA 314 at 1.067, LEN 83 at 1.033, HON
+    #: 272 at 1.012 for 1.061 x 0.9535. The widest legitimate miss was
+    #: HON's 1.007 against 1.0117, 0.0046 off. The two closest factors that
+    #: must stay apart, HON's 1.0 and 1.0117, sit 0.0117 apart, over twice
+    #: this. Changing it needs the same measurement rerun.
+    repair_match_tolerance: float = 0.005
+
 
 DEFAULT_HOURLY_SPLIT_DETECTION = HourlySplitDetection()
 

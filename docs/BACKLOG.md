@@ -125,10 +125,27 @@ within the detection margin. A dry run against research on 2026-11-28
 re-adjusted 20,490 bars across 30 tickers, every written day 0.989x to
 1.018x. Not run by hand: the weekly backtest was reading hourly bars, so the
 first nightly after it, 2026-11-29 13:15 PT, does it. Touch_30m and touch_5m
-events priced on the old bars correct at the next weekly. Left as stored:
-DD (two splits the daily series does not compound) and seven spin-off
-ratios near 1.0 (SPGI, HON, CMCSA, J, LEN, SCCO, MOD), whose stored bars
-already agree with daily. Test: `test_hourly_split_repair.py`.
+events priced on the old bars correct at the next weekly.
+
+**The first nightly run failed and the second fix followed, 2026-11-29.**
+The upsert left out `bars.source`, and Postgres checks NOT NULL before `ON
+CONFLICT` resolves the row (PR #187). Run by hand at 17:16 PT once the
+nightly exited: 20,490 bars, 30 tickers, a rerun wrote 0. The line here
+said the spin-off tickers "already agree with daily". They did not: a
+gap check run apart from the repair found SPGI, CMCSA, HON and LEN 3% to
+7% high on 1,034 days, because a ratio near 1.0 never clears the fetch
+path's 0.10 margin, which also let an unadjusted 1.057 day pass the
+agreement check. DD, HON and PANW carried 50 more days the vendor had
+adjusted for one split of two, or the fetch had divided twice. The repair
+now snaps each day to the one known factor within
+`repair_match_tolerance` (0.005, measured: full-day noise p99 0.0018),
+drawn from every subset product of the pending ratios and each one's
+reciprocal. A dry run re-adjusted 10,856 bars across CMCSA, DD, HON, J,
+LEN, PANW, SCCO and SPGI and left 26 days matching no factor, single
+bad hourly bars such as CRWD's 1.037 of 2026-06-04. Residual risk: a
+noisy clean day on a ticker with a ratio near 1.01 (SCCO's quarterly
+stock dividends) could snap to it, an error under 1%. Test:
+`test_hourly_split_repair.py`.
 
 ### ~~Two weekly refits never reached the Pi~~ FIXED 2026-11-04
 
