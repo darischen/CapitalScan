@@ -23,6 +23,7 @@ not take the worker's status write with it.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from collections.abc import Callable
@@ -124,13 +125,35 @@ def subprocess_runner(symbol: str, etf: bool) -> tuple[int, str]:
     """`cscan add-ticker SYM --ship`, from this interpreter's venv."""
     cscan = Path(sys.executable).with_name("cscan")
     args = [str(cscan), "add-ticker", symbol, "--ship"] + (["--etf"] if etf else [])
+    # A wide console so `rich` does not wrap add-ticker's verdict across
+    # lines, and stderr first so that verdict (stdout) is what ends the text.
+    env = {**os.environ, "COLUMNS": "400"}
     try:
         done = subprocess.run(
-            args, capture_output=True, text=True, timeout=ADD_TICKER_TIMEOUT_SEC, check=False
+            args,
+            capture_output=True,
+            text=True,
+            timeout=ADD_TICKER_TIMEOUT_SEC,
+            check=False,
+            env=env,
         )
     except subprocess.TimeoutExpired:
         return 124, f"add-ticker ran past {ADD_TICKER_TIMEOUT_SEC}s and was stopped"
-    return done.returncode, (done.stdout or "") + (done.stderr or "")
+    return done.returncode, (done.stderr or "") + (done.stdout or "")
+
+
+def summarize(symbol: str, code: int, output: str) -> str:
+    """What the popup should say, in the site's words rather than the CLI's.
+
+    The popup shows the last line of `detail`. For the failure people will
+    actually hit, a mistyped symbol, add-ticker's probe message names a CLI
+    flag and yfinance adds 404 noise around it (ZZQXNOPE, 2026-11-30), so
+    that case gets a plain sentence. Anything else keeps the command's own
+    tail, which is what someone debugging it on `wivie` needs.
+    """
+    if code != 0 and "Yahoo has no bars in the last" in output:
+        return f"Yahoo has no recent prices for {symbol}. Check the spelling."
+    return tail(output)
 
 
 def tail(output: str, limit: int = DETAIL_CHARS) -> str:
@@ -178,7 +201,7 @@ def process(
         mark(serving, request_id, "running")
         code, output = runner(symbol, etf)
         status = "done" if code == 0 else "failed"
-        detail = tail(output)
+        detail = summarize(symbol, code, output)
         mark(serving, request_id, status, detail)
         outcomes.append(Outcome(request_id, symbol, status, detail))
     return outcomes
