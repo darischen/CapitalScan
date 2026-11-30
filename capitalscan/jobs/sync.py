@@ -104,6 +104,22 @@ MAX_BIND_PARAMS = 60_000
 # incoming value never matches and comparing it would rewrite every row.
 SYNC_SKIP_COMPARE: tuple[str, ...] = ("modified_at",)
 
+# **`events` also ignores `cofire_count` (ADR 211, 2026-11-29).** Serving
+# reads the count from `event_cofire`, so its copy on `events` is read by
+# nothing, and a row whose only change is that count must not be rewritten.
+# The rewrite is what costs: serving's `events` carries ten indexes, the
+# trigger restamps the indexed `modified_at` so no update is HOT, and the
+# 5.9M-row re-ship after the 2026-11-28 weekly ran 10 to 45+ minutes per
+# 500k-row chunk on the Pi. A row with any other change still ships whole,
+# count included. Scoped to `events` because `event_cofire` has a column
+# of the same name that is the whole point of that table.
+EVENTS_SKIP_COMPARE: tuple[str, ...] = ("modified_at", "cofire_count")
+
+
+def _skip_compare(table_name: str) -> tuple[str, ...]:
+    """The columns the unchanged-row check ignores for one table."""
+    return EVENTS_SKIP_COMPARE if table_name == "events" else SYNC_SKIP_COMPARE
+
 
 def _rows_per_batch(n_columns: int) -> int:
     """How many rows fit in one statement, given the table's width.
@@ -2432,7 +2448,7 @@ def run_sync(
                         table.name,
                         _prepare_chunk(chunk, target, table),
                         list(table.key),
-                        skip_unchanged_ignoring=SYNC_SKIP_COMPARE,
+                        skip_unchanged_ignoring=_skip_compare(table.name),
                     )
                 rows[table.name] = copied
 
@@ -2553,7 +2569,7 @@ def run_ticker_sync(
                         table.name,
                         _prepare_chunk(chunk, target, table),
                         list(table.key),
-                        skip_unchanged_ignoring=SYNC_SKIP_COMPARE,
+                        skip_unchanged_ignoring=_skip_compare(table.name),
                     )
                 rows[table.name] = copied
         report.rows_written = sum(rows.values())

@@ -11362,3 +11362,12 @@ migration snapshots. A drifted view fails the migration.
 Deploy. Migrate both stores outside any job, run `cscan backtest --phase
 finalize` once on research for the live hash to fill the table, then the
 next sync ships it. Until then the three views show NULL counts.
+
+Amended 2026-11-29 22:40 PT. The trigger change stops new re-stamps, but
+the 5.9M rows already stamped still sat behind the incremental watermark,
+and re-shipping them ran 10 to 45+ minutes per 500k-row chunk on the Pi:
+serving's `events` has ten indexes and the restamped `modified_at` is one
+of them, so no rewrite is HOT. The sync's unchanged-row check now ignores
+`cofire_count` on `events` only (`sync._skip_compare`). A row whose only
+change is the count is read and left alone, and a row with any other change
+still ships whole. `event_cofire` compares the column as before.
