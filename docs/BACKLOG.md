@@ -62,6 +62,19 @@ pull to "keep it in sync" is the mistake.
 
 ## Open
 
+### Check the 2026-12-05 weekly against ADR 211 (due 2026-12-05)
+
+The first weekly since `event_cofire` shipped. In the weekly journal
+(`journalctl -u capitalscan-weekly --since 2026-12-05`) read
+`weekly: finalize — cofire_count written on N rows`, then the next
+nightly's `sync` row in `runs`. Pass: the sync takes minutes (3.5 to 12
+is normal) whatever N is, because a moved count no longer restamps an
+event. Fail: a sync over 30 minutes after a large N means rows are still
+re-shipping for the count alone; check `events_stamp_modified_at` on
+research for the `probe.cofire_count := OLD.cofire_count` line and
+`sync._skip_compare("events")`. Also check that `event_cofire` on serving
+has a row count matching research for `f183b0f5209a4677`.
+
 ### Poller predictions adopted unlinked stay unlinked (found 2026-11-28)
 
 489 live-generation predictions the Pi wrote are permanently unlinked:

@@ -2489,3 +2489,21 @@ the 05:30 premarket run exits at its flock instead of overlapping:
 **Check `weekly: finalize — cofire_count written on N rows` in the weekly
 journal before Saturday's nightly.** Before ADR 211 is deployed, anything
 over about a million rows will not fit the nightly's cap.
+**Outcome (2026-11-30 01:15 PT).** The first manual sync (20:54) ran
+10m, 15m, then 39+ minutes per 500k-row `events` chunk, slowing as its
+rewrites filled the Pi's cache. It was stopped at 22:40 after 3 chunks,
+which stayed committed. PR #191 then made the unchanged-row check on
+`events` ignore `cofire_count` (`sync._skip_compare`): serving's `events`
+has ten indexes and the restamped `modified_at` is one of them, so every
+rewrite was a non-HOT update into all ten. The ADR 211 chain ran on
+`wivie` under the nightly lock: `db migrate` (both stores) 22:41,
+`backtest --phase finalize` 1m30s (0 counts moved, 33,011 `event_cofire`
+rows), `add-ticker CRSR --ship` 4m43s, and `sync --incremental` 2h28m,
+22:47 to 01:15, 3,182,440 rows (`events` 2,964,572 in 6 chunks of 13 to
+22 minutes, flat instead of growing). Serving's sequences were all at or
+above max(id) afterwards and `serving_config` was unchanged.
+
+**The sync's RSS peaked at 5.9 GB on `wivie`'s 7.8 GB**, with 1.8 GB in
+swap, when it read a 500k-row chunk of `events`' 85 columns. It dropped to
+2.7 GB within 30 seconds. Nothing was killed, but a wider table or a
+bigger chunk would be. `_CHUNK_ROWS` is the lever.
