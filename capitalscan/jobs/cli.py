@@ -2287,6 +2287,33 @@ def _print_add_ticker_summary(engine, tickers: list[str], chash: str) -> None:
 ADD_TICKER_PROBE_DAYS = 14
 
 
+def _score_from_artifact(engine, chash: str) -> str:
+    """Score recent events from the published model, as nightly does.
+
+    For `add-ticker --ship`, so a shipped ticker carries probabilities
+    rather than waiting for the nightly. Milliseconds and numpy only
+    (ADR 185). Writes only predictions that do not exist yet, first write
+    wins, so the other tickers' rows are untouched. A stale or missing
+    artifact is reported and skipped, never fatal, exactly as in nightly:
+    the ticker still ships, unscored, and the next nightly scores it.
+    """
+    from capitalscan.jobs import ingest
+
+    try:
+        from capitalscan.jobs import artifact as artifact_mod
+        from capitalscan.jobs.predict import run_predict
+        from capitalscan.research import features as feat
+    except ModuleNotFoundError as exc:
+        return f"skipped ({exc})"
+    try:
+        with ingest.run_job(engine, "predict", {"trigger": "add_ticker"}) as pj:
+            report = run_predict(engine, chash, from_artifact=True, universe=feat.ANY_UNIVERSE)
+            pj.rows_written = report.rows_written
+    except artifact_mod.StaleArtifact as exc:
+        return f"skipped, stale artifact ({exc}); the next nightly scores it"
+    return f"{report.rows_written:,} written"
+
+
 @app.command(name="add-ticker")
 def add_ticker(
     symbols: str = typer.Argument(
@@ -2308,6 +2335,12 @@ def add_ticker(
         help="Refuse a symbol Yahoo has no recent bars for, before writing anything. "
         "--no-probe for repairing a retired symbol",
     ),
+    ship: bool = typer.Option(
+        False,
+        "--ship",
+        help="Score from the published model and ship these tickers to serving now, "
+        "instead of at the next nightly. Safe during a live session",
+    ),
 ) -> None:
     """Build a new ticker's whole history on the research machine.
 
@@ -2326,6 +2359,15 @@ def add_ticker(
     with its harness, and paths. All for these tickers only, and each step
     idempotent, so a rerun after a failure is safe.
 
+    **Every fetch ends at the last closed session** (`_nightly_end`). Run
+    mid-session, `date.today()` fetched a bar still forming and built
+    indicators and events from it.
+
+    **`--ship` sends the tickers to serving at the end** (2026-11-29):
+    scores them from the published model, then `sync.run_ticker_sync`,
+    which is safe while the poller writes. The poller re-reads its list each
+    tick, so a name it should watch is polled within one interval.
+
     **The next nightly does the rest.** It fills peak labels, forward
     returns and predictions, and its sync ships the ticker to serving, full
     history included: since 2026-11-01 the incremental sync ships whole
@@ -2340,8 +2382,10 @@ def add_ticker(
 
     from capitalscan.core import training
     from capitalscan.jobs import compute, db_io, ingest
+    from capitalscan.jobs import sync as sync_mod
     from capitalscan.jobs.config import config_hash as compute_config_hash
     from capitalscan.jobs.fetch import yahoo
+    from capitalscan.jobs.poll import _now_et
     from capitalscan.jobs.progress import track
     from capitalscan.research.path_backfill import run_path_backfill
 
@@ -2387,7 +2431,7 @@ def add_ticker(
         f"add-ticker: funds [{', '.join(funds) or '-'}], "
         f"companies [{', '.join(companies) or '-'}], config_hash={chash}"
     )
-    end = date.today()
+    end = _nightly_end(engine, _now_et())
     start = end - timedelta(days=lookback)
 
     if probe:
@@ -2470,12 +2514,22 @@ def add_ticker(
     dropped = db_io.drop_unreproduced_events(engine, chash, tickers, events_from, events_run_id)
     console.print(f"events not reproduced by this rebuild: {dropped:,} deleted")
 
+    if ship:
+        console.print(f"predict --from-artifact: {_score_from_artifact(engine, chash)}")
+        shipped = sync_mod.run_ticker_sync(tickers, source=engine, config_hash=chash)
+        console.print(
+            "shipped to serving: " + ", ".join(f"{k} {v:,}" for k, v in shipped.rows.items())
+        )
+
     console.print("add-ticker: done")
     _print_add_ticker_summary(engine, tickers, chash)
-    console.print(
-        "The next nightly fills peak labels, forward returns and predictions, and its "
-        "sync ships these tickers to serving with their full history."
-    )
+    if ship:
+        console.print("On the site now. The next nightly fills peak labels and forward returns.")
+    else:
+        console.print(
+            "The next nightly fills peak labels, forward returns and predictions, and its "
+            "sync ships these tickers to serving with their full history."
+        )
 
 
 db_app = typer.Typer(help="Database operations")

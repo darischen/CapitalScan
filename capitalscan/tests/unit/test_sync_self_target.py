@@ -94,4 +94,5 @@ def test_both_sync_paths_are_guarded():
     text = (Path(__file__).resolve().parents[3] / "capitalscan/jobs/sync.py").read_text(
         encoding="utf-8"
     )
-    assert text.count("_refuse_self_sync(source, target)") == 2
+    # Three since 2026-11-29: `run_ticker_sync` (`add-ticker --ship`) is guarded too.
+    assert text.count("_refuse_self_sync(source, target)") == 3

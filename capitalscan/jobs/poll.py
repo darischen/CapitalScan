@@ -136,6 +136,44 @@ def _load_pollable_tickers(engine: Engine, chash: str) -> dict[str, str]:
     return out
 
 
+def _admit_new_tickers(
+    engine: Engine,
+    chash: str,
+    population: dict[str, str],
+    ind_rows: dict[str, pd.Series],
+    expected_ts: date,
+) -> tuple[dict[str, str], dict[str, pd.Series], list[str], list[str]]:
+    """Re-read the population and admit tickers this session does not watch yet.
+
+    For `add-ticker --ship` (2026-11-29), which puts a ticker on serving
+    mid-session. Returns new objects `(population, ind_rows, admitted,
+    stale)`; the inputs are not touched.
+
+    **Additive only.** A ticker already watched is never dropped: the
+    universe moves quarterly, and one vanishing between two ticks is a
+    half-applied rebuild rather than a decision.
+
+    **A new ticker gets the open's own treatment.** Its newest indicator row
+    must be the expected t-1 (ADR 202). A stale one is watched with no
+    bands, as a stale ticker present at the open is.
+    """
+    latest = _load_pollable_tickers(engine, chash)
+    new = sorted(t for t in latest if t not in population)
+    if not new:
+        return population, ind_rows, [], []
+    fresh, stale = drop_stale_indicator_rows(_load_indicator_rows(engine, new), expected_ts)
+    return (
+        {**population, **{t: latest[t] for t in new}},
+        {**ind_rows, **fresh},
+        new,
+        stale,
+    )
+
+
+def _append_note(notes: str | None, note: str) -> str:
+    return note if not notes else f"{notes}; {note}"
+
+
 def _load_in_trade_tickers(engine: Engine, chash: str) -> list[str]:
     """Trade-universe tickers only. Kept for callers that mean exactly that."""
     return [t for t, pop in _load_pollable_tickers(engine, chash).items() if pop == "trade"]
@@ -1105,9 +1143,9 @@ def run_poll(
             return report
 
         session_date = now_fn().date()
+        expected_ts = _previous_trading_day(engine, session_date)
         ind_rows, stale = drop_stale_indicator_rows(
-            _load_indicator_rows(engine, resolved_tickers),
-            _previous_trading_day(engine, session_date),
+            _load_indicator_rows(engine, resolved_tickers), expected_ts
         )
         bands = {t: _bands_from(row) for t, row in ind_rows.items()}
         # Recorded on the run and the session row, so a ticker that never
@@ -1121,6 +1159,8 @@ def run_poll(
         started_at = now_fn()
 
         watermark = sync.LiveWatermark()
+        # Re-read failures already noted, so one outage is one note.
+        reread_errors: set[str] = set()
 
         tick = 0
         while True:
@@ -1129,6 +1169,37 @@ def run_poll(
             now = now_fn()
             if max_ticks is None and not (MARKET_OPEN <= now.time() <= MARKET_CLOSE):
                 break
+            # **Re-read the population after the first tick** (2026-11-29),
+            # so a ticker `add-ticker --ship` put on serving mid-session is
+            # polled from the next tick instead of the next session. Not
+            # when the caller named its tickers. A failed re-read keeps the
+            # current list: "could not tell" must never become "poll
+            # nothing", and it is not a tick failure.
+            if tickers is None and tick > 0:
+                try:
+                    population, ind_rows, admitted, new_stale = _admit_new_tickers(
+                        engine, chash, population, ind_rows, expected_ts
+                    )
+                except Exception as exc:  # noqa: BLE001 - keep polling what we have
+                    message = f"population re-read failed: {exc}"
+                    if message not in reread_errors:
+                        reread_errors.add(message)
+                        report.notes = _append_note(report.notes, message)
+                else:
+                    if admitted:
+                        resolved_tickers = sorted(population)
+                        bands = {
+                            **bands,
+                            **{t: _bands_from(ind_rows[t]) for t in admitted if t in ind_rows},
+                        }
+                        report.notes = _append_note(
+                            report.notes, f"admitted mid-session: {' '.join(admitted)}"
+                        )
+                    if new_stale:
+                        report.notes = _append_note(
+                            report.notes,
+                            f"skipped {len(new_stale)} stale-band ticker(s): {' '.join(new_stale)}",
+                        )
             try:
                 fired = _process_tick(
                     engine,

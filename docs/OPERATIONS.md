@@ -1799,6 +1799,33 @@ writes no sector and a blank one is the `missing_sector` defect in the
 training frame. Before this, a company added with the command arrived with
 a NULL sector.
 
+**Since 2026-11-29, `--ship` puts it on the site in minutes, market hours
+included.** `cscan add-ticker CRSR --ship` scores the new events from the
+published model, then `sync.run_ticker_sync` ships the tickers alone. That
+sync differs from the nightly's in three ways, each because the Pi's poller
+may be writing serving at the same moment:
+
+- **No sequence reset.** `_reset_sequences` sets each sequence to
+  `max(id)`, which moves it backwards past an id the poller has drawn and
+  not yet committed, and the poller's next insert collides on its primary
+  key. Neither shipped table with a sequence needs one: `events.id` is
+  dropped and serving assigns its own (ADR 163), and research's
+  `predictions.id` sits below `serving_id_floor`.
+- **No `serving_config` write, no pin, no prune.**
+- **`universe` last.** Search reads `v_universe`, so a ship that dies
+  halfway leaves a ticker nobody finds. Rerun the command; every step
+  upserts.
+
+The poller re-reads `universe` at the top of every tick, so a shipped
+ticker it should watch is polled from the next tick (five minutes). It
+only ever adds tickers mid-session, applies the same t-1 freshness check as
+at the open, and keeps its list when the re-read fails.
+
+**Every fetch now ends at the last closed session** (`_nightly_end`), so a
+run at 10:00 builds through yesterday and never stores a bar still forming.
+`add-ticker` still refuses while another job runs, so during a nightly or
+the Saturday weekly it waits like any other job.
+
 The owner asked for VGT, the Vanguard Information Technology ETF. Nothing
 in `nightly`, `weekly` or the poller needs editing to add a ticker: every
 job reads `tickers` and `universe`, so a ticker with rows in both is picked
