@@ -2508,6 +2508,35 @@ swap, when it read a 500k-row chunk of `events`' 85 columns. It dropped to
 2.7 GB within 30 seconds. Nothing was killed, but a wider table or a
 bigger chunk would be. `_CHUNK_ROWS` is the lever.
 
+**`_CHUNK_ROWS` is 100k since 2026-11-30** (was 500k), so each chunk
+commits on its own at a fifth of that peak. A rerun still reads from the
+top, but rows already shipped are compared and skipped, not rewritten.
+
+## The site reads through `capscan_ro` (since 2026-11-30)
+
+The Pi's web app read serving as `capscan`, the read-write owner, and the
+header said so ("read-write role"). Nothing in `web/` writes except
+`lib/tickerRequest.ts`, which has its own `capscan_requests` pool, so the
+main pool moved to a read-only role at 07:36 PT.
+
+- `capscan` has no CREATEROLE on serving, so `cscan db grant-readonly`
+  cannot run there. The role was made as `postgres` from
+  `jobs/roles.grant_statements`, plus
+  `ALTER DEFAULT PRIVILEGES FOR ROLE capscan IN SCHEMA public GRANT SELECT
+  ON TABLES TO capscan_ro`. Without the `FOR ROLE`, the default applies to
+  tables `postgres` creates, and a later migration's table would be
+  unreadable to the site.
+- `DATABASE_URL_MCP` in the Pi's `.env.local` names it. `lib/db.ts` reads
+  that first. The poller and `cscan` on the Pi still use
+  `DATABASE_URL_RESEARCH` as `capscan`.
+- Verified before the switch with a second `next start` on port 3001:
+  every page matched the live one, and the role was refused on INSERT,
+  UPDATE and CREATE TABLE.
+
+**A new page that needs to write fails with `permission denied`.** Give it
+its own role and pool, the way ADR 212 did, rather than moving the main
+pool back.
+
 ## Ticker requests from the site (ADR 212, since 2026-11-30)
 
 Search offers "Request this ticker" for a symbol it does not track. The

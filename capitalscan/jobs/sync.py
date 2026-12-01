@@ -1308,7 +1308,12 @@ def _ticker_tables(cutoff: date, config_hash: str) -> tuple[SyncTable, ...]:
     )
 
 
-_CHUNK_ROWS = 500_000
+# **100k rows, down from 500k on 2026-11-30.** A 500k-row chunk of
+# `events`' 85 columns peaked the sync at 5.9 GB RSS on `wivie`'s 7.8 GB,
+# 1.8 GB of it in swap. A fifth the rows is about a fifth the frame, and
+# five times the commits, so a killed sync loses at most 100k rows of work.
+# The extra `COPY` round trips cost seconds against chunks that take minutes.
+_CHUNK_ROWS = 100_000
 
 logger = logging.getLogger(__name__)
 
