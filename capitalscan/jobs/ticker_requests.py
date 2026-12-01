@@ -9,9 +9,13 @@ oldest first, it decides one of four things:
   `universe` under it). The row stays `pending` and the next tick retries.
 - **done, already tracked**: research already has daily bars for it. The
   search would have found it once the next sync shipped it; nothing to build.
-- **rejected**: a fund or index Yahoo knows but `ETF_TICKERS` does not list.
+- **proposed**: a fund or index Yahoo knows but `ETF_TICKERS` does not list.
   Adding it as a company would let it reach `in_trade` and the training
-  population, which ADR 208 forbids; listing it needs a code change.
+  population, which ADR 208 forbids, so listing it is a code change the
+  owner reviews. The worker opens that PR (`jobs/fund_lists.py`) and the
+  row stays `pending` with the link in `detail`. A merged PR builds it once
+  `wivie` runs the merged code; a PR closed unmerged makes it `rejected`.
+  Without a proposer it is `rejected` outright, as it was before.
 - **run**: `cscan add-ticker SYM --ship` (with `--etf` for a listed fund) as
   a subprocess. Exit 0 is `done`; anything else is `failed` with the
   command's last lines, which is where the probe's "unknown symbol" lands.
@@ -29,6 +33,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
 
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
@@ -59,6 +64,33 @@ class Outcome:
 
 #: (symbol, etf) -> (exit code, combined output)
 Runner = Callable[[str, bool], tuple[int, str]]
+
+
+class FundPR(Protocol):
+    """A PR as the worker reads it. Read-only, so a frozen dataclass fits."""
+
+    @property
+    def number(self) -> int: ...
+
+    @property
+    def state(self) -> str: ...  # OPEN, MERGED or CLOSED
+
+    @property
+    def url(self) -> str: ...
+
+
+class FundProposer(Protocol):
+    """Looks up and opens the PR that lists a fund (`fund_lists.GitHubProposer`)."""
+
+    def find(self, symbol: str) -> FundPR | None: ...
+
+    def open(self, symbol: str, quote_type: str) -> str: ...
+
+
+#: Pending rows read per tick. Funds waiting on a PR stay pending for days
+#: and must not starve the companies behind them, so the read is wider than
+#: `MAX_PER_TICK`, which bounds builds rather than rows.
+PENDING_SCAN = 50
 
 
 def pending(serving: Engine, limit: int = MAX_PER_TICK) -> list[tuple[int, str]]:
@@ -121,6 +153,18 @@ def mark(serving: Engine, request_id: int, status: str, detail: str | None = Non
         )
 
 
+def note(serving: Engine, request_id: int, detail: str) -> None:
+    """Change a pending request's `detail` only. No timestamp moves."""
+    with serving.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE ticker_requests SET detail = :d "
+                "WHERE id = :id AND detail IS DISTINCT FROM :d"
+            ),
+            {"d": detail, "id": request_id},
+        )
+
+
 def subprocess_runner(symbol: str, etf: bool) -> tuple[int, str]:
     """`cscan add-ticker SYM --ship`, from this interpreter's venv."""
     cscan = Path(sys.executable).with_name("cscan")
@@ -170,16 +214,20 @@ def process(
     quote_type: Callable[[str], str | None],
     etf_tickers: frozenset[str] | set[str],
     runner: Runner = subprocess_runner,
+    proposer: FundProposer | None = None,
     limit: int = MAX_PER_TICK,
 ) -> list[Outcome]:
-    """Take up to `limit` pending requests through the four outcomes above.
+    """Take pending requests through the outcomes above, building at most `limit`.
 
-    Returns what happened to each request it decided. A deferred request is
-    not in the list: it is still pending and nothing about it changed.
+    Returns what happened to each request it decided or moved. A deferred
+    request, or a fund whose PR is still open, is not in the list.
     """
     outcomes: list[Outcome] = []
+    built = 0
     reap_stale(serving)
-    for request_id, symbol in pending(serving, limit):
+    for request_id, symbol in pending(serving, PENDING_SCAN):
+        if built >= limit:
+            break
         if jobs_running():
             # Checked per request, not once: the previous request's
             # add-ticker is itself a job while it runs.
@@ -190,14 +238,14 @@ def process(
             outcomes.append(Outcome(request_id, symbol, "done", detail))
             continue
         etf = symbol in etf_tickers
-        if not etf and (quote_type(symbol) or "").upper() in FUND_QUOTE_TYPES:
-            detail = (
-                "a fund or index; adding one needs ETF_TICKERS and "
-                "SEC_NON_FILER_TICKERS updated first (ADR 147, ADR 154)"
-            )
-            mark(serving, request_id, "rejected", detail)
-            outcomes.append(Outcome(request_id, symbol, "rejected", detail))
+        kind = "" if etf else (quote_type(symbol) or "").upper()
+        if kind in FUND_QUOTE_TYPES:
+            outcome = _fund(serving, request_id, symbol, kind, proposer)
+            if outcome is not None:
+                outcomes.append(outcome)
+                built += outcome.status == "proposed"
             continue
+        built += 1
         mark(serving, request_id, "running")
         code, output = runner(symbol, etf)
         status = "done" if code == 0 else "failed"
@@ -205,3 +253,41 @@ def process(
         mark(serving, request_id, status, detail)
         outcomes.append(Outcome(request_id, symbol, status, detail))
     return outcomes
+
+
+def _fund(
+    serving: Engine,
+    request_id: int,
+    symbol: str,
+    kind: str,
+    proposer: FundProposer | None,
+) -> Outcome | None:
+    """An unlisted fund: propose it, or follow the PR already proposed."""
+    if proposer is None:
+        detail = (
+            "a fund or index; adding one needs ETF_TICKERS and "
+            "SEC_NON_FILER_TICKERS updated first (ADR 147, ADR 154)"
+        )
+        mark(serving, request_id, "rejected", detail)
+        return Outcome(request_id, symbol, "rejected", detail)
+    try:
+        pr = proposer.find(symbol)
+        if pr is None:
+            url = proposer.open(symbol, kind)
+            detail = f"A fund. Waiting for the owner to approve it: {url}"
+            note(serving, request_id, detail)
+            return Outcome(request_id, symbol, "proposed", detail)
+    except Exception as exc:  # noqa: BLE001 - the request must not stay stuck
+        detail = tail(str(exc)) + "\nCould not open the approval request. Try again later."
+        mark(serving, request_id, "failed", detail)
+        return Outcome(request_id, symbol, "failed", detail)
+    if pr.state == "CLOSED":
+        detail = f"The owner declined this fund: {pr.url}"
+        mark(serving, request_id, "rejected", detail)
+        return Outcome(request_id, symbol, "rejected", detail)
+    if pr.state == "MERGED":
+        detail = f"Approved. It builds once the research machine runs the new code: {pr.url}"
+    else:
+        detail = f"A fund. Waiting for the owner to approve it: {pr.url}"
+    note(serving, request_id, detail)
+    return None

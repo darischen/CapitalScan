@@ -105,6 +105,20 @@ export default function TickerRequest({
   const lastLine = (detail: string | null) =>
     (detail ?? "").trim().split("\n").filter(Boolean).at(-1) ?? "";
 
+  /** A fund request's detail ends with its approval PR; show that as a link. */
+  const withLink = (line: string) => {
+    const match = /^(.*?)(https:\/\/github\.com\/\S+\/pull\/(\d+))$/.exec(line);
+    if (!match) return line;
+    return (
+      <>
+        {match[1]}
+        <a href={match[2]} target="_blank" rel="noreferrer">
+          PR #{match[3]}
+        </a>
+      </>
+    );
+  };
+
   return (
     <div className="request" role="dialog" aria-label={`Request ${symbol}`}>
       <p className="request-head">
@@ -117,8 +131,10 @@ export default function TickerRequest({
           {phase.status === "done" && (
             <a href={`/ticker/${symbol}`}>Open {symbol}</a>
           )}
-          {(phase.status === "failed" || phase.status === "rejected") && (
-            <p className="request-detail">{lastLine(phase.detail)}</p>
+          {(phase.status === "failed" ||
+            phase.status === "rejected" ||
+            (phase.status === "pending" && phase.detail)) && (
+            <p className="request-detail">{withLink(lastLine(phase.detail))}</p>
           )}
           {terminal && (
             <button type="button" className="request-quiet" onClick={onClose}>

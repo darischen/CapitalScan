@@ -26,7 +26,20 @@ from capitalscan.core.sectors import is_canonical
 # and still be a company, and an ETF sponsor could in principle file. Sharing
 # one list would silently couple a training decision to an ingest detail.
 ETF_TICKERS: frozenset[str] = frozenset(
-    {"QQQ", "SPY", "VOO", "IBIT", "VGT", "SOXX", "SOXL", "^GSPC", "^IXIC", "^DJI", "^NYA", "^VIX"}
+    {
+        "QQQ",
+        "SPY",
+        "VOO",
+        "IBIT",
+        "VGT",
+        "SOXX",
+        "SOXL",
+        "^GSPC",
+        "^IXIC",
+        "^DJI",
+        "^NYA",
+        "^VIX",
+    }
 )
 # `^VIX` added 2026-11-23 (owner): the CBOE volatility index, an index like
 # `^GSPC`, so no shares, sector or CIK. Yahoo reports its volume as 0, so

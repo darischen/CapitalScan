@@ -2541,6 +2541,17 @@ scripts/systemd/install.sh` installs the timer with the others.
 **Changing the password** is only a new hash and a web restart. Nothing
 else stores it.
 
+**Funds need `gh` logged in on `wivie`** (ADR 212 amendment). A requested
+fund opens a PR from `wivie` with `git push` and `gh pr create`, so
+`gh auth status` must pass there for `daris`, and `gh auth setup-git` lets
+`git push` use the same token. With the token invalid, a fund request is
+`failed` with "Could not open the approval request". Companies are
+unaffected.
+
+**After merging a fund PR**, pull `wivie` and the Pi with no job running
+(the split-brain rule). The request is `pending` reading "Approved" until
+then, and the next tick after the pull builds it with `--etf --ship`.
+
 **Reading the queue:**
 
     SELECT symbol, status, requested_at, finished_at, left(detail, 80)
