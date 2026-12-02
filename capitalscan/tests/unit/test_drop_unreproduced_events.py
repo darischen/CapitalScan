@@ -55,8 +55,8 @@ def test_every_other_reference_keeps_the_row():
             assert f"NOT EXISTS (SELECT 1 FROM {table} r WHERE r.event_id = e.id)" in SQL
 
 
-def test_add_ticker_cleans_up_after_the_backtest_with_the_events_run():
-    source = inspect.getsource(cli.add_ticker)
+def test_the_rebuild_cleans_up_after_the_backtest_with_the_events_run():
+    source = inspect.getsource(cli._rebuild_history)
     assert "events_run_id = report.run_id" in source
     assert source.index("compute.run_events(") < source.index("events_run_id = report.run_id")
     assert source.index("backtest(") < source.index("db_io.drop_unreproduced_events(")

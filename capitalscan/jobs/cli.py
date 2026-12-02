@@ -2286,6 +2286,11 @@ def _print_add_ticker_summary(engine, tickers: list[str], chash: str) -> None:
 # is bypassed: an empty answer cached from a typo would refuse a real symbol.
 ADD_TICKER_PROBE_DAYS = 14
 
+#: Days of daily history `add-ticker` fetches, and the floor a nightly
+#: history rebuild reads from. A ticker with older bars is rebuilt from its
+#: first one (`_rebuild_history`).
+ADD_TICKER_LOOKBACK_DAYS = 8500
+
 
 def _score_from_artifact(engine, chash: str) -> str:
     """Score recent events from the published model, as nightly does.
@@ -2315,6 +2320,92 @@ def _score_from_artifact(engine, chash: str) -> str:
 
 
 @app.command(name="add-ticker")
+def _first_daily_bar(engine, tickers: list[str]) -> date | None:
+    """The earliest stored daily bar across `tickers`, or None."""
+    from sqlalchemy import text
+
+    with engine.connect() as conn:
+        first: date | None = conn.execute(
+            text("SELECT min(ts)::date FROM bars WHERE interval = '1d' AND ticker = ANY(:t)"),
+            {"t": list(tickers)},
+        ).scalar_one_or_none()
+    return first
+
+
+def _rebuild_history(engine, tickers: list[str], config, chash: str, start: date, end: date) -> int:
+    """Rebuild everything computed from these tickers' daily bars.
+
+    Indicators from `start` or the first stored bar, whichever is earlier,
+    the universe for every live quarter, events from `event_start`, the
+    backtest with its harness, paths, and then the slots this rebuild did
+    not reproduce. Each step is idempotent and scoped to `tickers`.
+
+    **Two callers.** `add-ticker`, after it fetches a new ticker's history,
+    and `nightly`, for a ticker whose daily history the fetch just rewrote
+    for a split. Until 2026-12-02 nothing did the second: SOXX, APH, MNST,
+    RUSHA, RUSHB and CTVA had their bars re-fetched or back-adjusted while
+    their indicators stayed on the pre-split scale, so close sat outside the
+    bands on nearly every bar (SOXX: bb_mid/close 2.975, 23,574 events) and
+    the nightly harness failed `no_lookahead` on SOXX.
+
+    Returns the count of unreproduced events deleted.
+    """
+    from capitalscan.jobs import compute, db_io, ingest
+    from capitalscan.jobs.progress import track
+    from capitalscan.research.path_backfill import run_path_backfill
+
+    first = _first_daily_bar(engine, tickers)
+    indicators_from = min(start, first) if first is not None else start
+    report = compute.run_indicators(
+        tickers,
+        indicators_from,
+        end,
+        engine=engine,
+        params=config.indicators,
+        max_workers=1,
+        chunk_size=compute.INDICATOR_CHUNK_SIZE,
+    )
+    console.print(f"indicators: {report.rows_written:,} written")
+
+    quarters = _live_quarters(engine, chash)
+    for quarter in track(quarters, description="universe", label="quarter"):
+        compute.run_universe(quarter, tickers=tickers, config=config)
+    console.print(f"universe: {len(quarters)} quarter(s)")
+
+    event_start = date.fromisoformat(config.splits.event_start)
+    events_from = max(start, event_start)
+    report = compute.run_events(tickers, events_from, end, config=config, max_workers=1)
+    console.print(f"events: {report.rows_written:,} written")
+    # The cleanup's cutoff: every slot this run wrote carries its `run_id`.
+    events_run_id = report.run_id
+
+    backtest(
+        tickers=",".join(tickers),
+        workers=1,
+        sweep=False,
+        config_name=None,
+        phase="all",
+        chunk_size=25,
+        cosmetic=False,
+        quiet=False,
+    )
+
+    with ingest.run_job(
+        engine, "path_backfill", {"workers": 1, "config_hash": chash, "tickers": tickers}
+    ) as job_report:
+        path_report = run_path_backfill(
+            engine, config, job_report.run_id, max_workers=1, config_hash=chash, tickers=tickers
+        )
+        job_report.rows_written = path_report.rows_written
+    console.print(f"path backfill: {path_report.rows_written:,} rows")
+
+    # A slot only the old history produced keeps its old row, because
+    # `events` upserts (BACKLOG, 2026-11-24: 30 EMBJ and SNDK rows).
+    dropped = db_io.drop_unreproduced_events(engine, chash, tickers, events_from, events_run_id)
+    console.print(f"events not reproduced by this rebuild: {dropped:,} deleted")
+    return dropped
+
+
 def add_ticker(
     symbols: str = typer.Argument(
         ..., help="Comma-separated symbols as Yahoo spells them, e.g. VGT or ^GSPC"
@@ -2325,7 +2416,7 @@ def add_ticker(
         help="The symbols are funds or indexes. Each must already be in ETF_TICKERS "
         "and SEC_NON_FILER_TICKERS (ADR 147, ADR 154)",
     ),
-    lookback: int = typer.Option(8500, help="Days of daily history to fetch"),
+    lookback: int = typer.Option(ADD_TICKER_LOOKBACK_DAYS, help="Days of daily history to fetch"),
     force: bool = typer.Option(
         False, "--force", help="Run even though `runs` shows another job in progress"
     ),
@@ -2381,13 +2472,11 @@ def add_ticker(
     """
 
     from capitalscan.core import training
-    from capitalscan.jobs import compute, db_io, ingest
+    from capitalscan.jobs import db_io, ingest
     from capitalscan.jobs import sync as sync_mod
     from capitalscan.jobs.config import config_hash as compute_config_hash
     from capitalscan.jobs.fetch import yahoo
     from capitalscan.jobs.poll import _now_et
-    from capitalscan.jobs.progress import track
-    from capitalscan.research.path_backfill import run_path_backfill
 
     tickers = [t.strip().upper() for t in symbols.split(",") if t.strip()]
     if not tickers:
@@ -2467,52 +2556,7 @@ def add_ticker(
     if companies:
         report = ingest.run_earnings(companies, historical=True, forward_days=0)
         console.print(f"earnings: {report.rows_written:,} written")
-    report = compute.run_indicators(
-        tickers,
-        start,
-        end,
-        params=config.indicators,
-        max_workers=1,
-        chunk_size=compute.INDICATOR_CHUNK_SIZE,
-    )
-    console.print(f"indicators: {report.rows_written:,} written")
-
-    quarters = _live_quarters(engine, chash)
-    for quarter in track(quarters, description="universe", label="quarter"):
-        compute.run_universe(quarter, tickers=tickers, config=config)
-    console.print(f"universe: {len(quarters)} quarter(s)")
-
-    event_start = date.fromisoformat(config.splits.event_start)
-    events_from = max(start, event_start)
-    report = compute.run_events(tickers, events_from, end, config=config, max_workers=1)
-    console.print(f"events: {report.rows_written:,} written")
-    # The cleanup's cutoff: every slot this run wrote carries its `run_id`.
-    events_run_id = report.run_id
-
-    backtest(
-        tickers=",".join(tickers),
-        workers=1,
-        sweep=False,
-        config_name=None,
-        phase="all",
-        chunk_size=25,
-        cosmetic=False,
-        quiet=False,
-    )
-
-    with ingest.run_job(
-        engine, "path_backfill", {"workers": 1, "config_hash": chash, "tickers": tickers}
-    ) as job_report:
-        path_report = run_path_backfill(
-            engine, config, job_report.run_id, max_workers=1, config_hash=chash, tickers=tickers
-        )
-        job_report.rows_written = path_report.rows_written
-    console.print(f"path backfill: {path_report.rows_written:,} rows")
-
-    # A slot only the old history produced keeps its old row, because
-    # `events` upserts (BACKLOG, 2026-11-24: 30 EMBJ and SNDK rows).
-    dropped = db_io.drop_unreproduced_events(engine, chash, tickers, events_from, events_run_id)
-    console.print(f"events not reproduced by this rebuild: {dropped:,} deleted")
+    _rebuild_history(engine, tickers, config, chash, start, end)
 
     if ship:
         console.print(f"predict --from-artifact: {_score_from_artifact(engine, chash)}")
@@ -3770,8 +3814,13 @@ def nightly(
             "-- this is the catch-up path."
         )
 
+    # Tickers whose stored daily history a fetch below rewrites for a split.
+    # Rebuilt after this window's own `events` (see `_rebuild_history`).
+    history_rewritten: set[str] = set()
     if trading_day:
-        ingest.run_bars_daily(tickers, start, end, engine=engine)
+        history_rewritten.update(
+            ingest.run_bars_daily(tickers, start, end, engine=engine).history_rewritten
+        )
         # BUILD.md §9.0: `run_bars_hourly`'s only other caller is the `bars`
         # CLI command, so without this the hourly table goes stale and
         # `core.returns.entry_price_for` returns NaN instead of raising,
@@ -3811,7 +3860,9 @@ def nightly(
                 f"nightly: {len(missing)} ticker(s) lack the {end.isoformat()} bar; "
                 f"refetching: {' '.join(missing)}"
             )
-            ingest.run_bars_daily(missing, start, end, engine=engine)
+            history_rewritten.update(
+                ingest.run_bars_daily(missing, start, end, engine=engine).history_rewritten
+            )
             still = ingest.tickers_missing_session(engine, missing, end)
             if still:
                 console.print(
@@ -3853,6 +3904,31 @@ def nightly(
     # is a diagnosis nobody should have to repeat.
     br.run_breadth(engine=engine)
     compute.run_events(tickers, start, end, config=config, engine=engine)
+    # **A rewritten history gets its whole derived history rebuilt**
+    # (2026-12-02). The window above covers five days, and a split re-fetch
+    # or back-adjustment changes every bar back to the first. Reported, not
+    # fatal: tonight's window is already written, and the next nightly does
+    # not see the rewrite again, so a failure here names the tickers for a
+    # hand `cscan add-ticker`.
+    if history_rewritten:
+        rebuild = sorted(history_rewritten)
+        console.print(f"nightly: rebuilding history rewritten by a split: {', '.join(rebuild)}")
+        try:
+            from capitalscan.jobs.config import config_hash as _rebuild_hash
+
+            _rebuild_history(
+                engine,
+                rebuild,
+                config,
+                _rebuild_hash(config),
+                end - timedelta(days=ADD_TICKER_LOOKBACK_DAYS),
+                end,
+            )
+        except (Exception, typer.Exit) as exc:  # noqa: BLE001 - reported; named for a hand rerun
+            console.print(
+                f"[yellow]warn[/yellow] history rebuild failed for {', '.join(rebuild)}: {exc}. "
+                f"Rerun `cscan add-ticker {','.join(rebuild)}` by hand"
+            )
     # ADR 150. The authoritative pass has now run, so any row still carrying
     # a `poll_` run_id for this session is one the nightly did not reproduce
     # under the same key -- and ADR 140 already says that row was never the

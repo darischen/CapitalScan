@@ -29,6 +29,8 @@ QUARTERS = ["2010Q1", "2010Q2", "2026Q2"]
 UNKNOWN_SYMBOLS = {"NOPE", "ZZQX"}
 # What the stubbed `_nightly_end` answers: the last closed session.
 LAST_CLOSED = date(2026, 11, 25)
+# The earliest stored bar `_rebuild_history` reads, older than the lookback.
+FIRST_BAR = date(1999, 1, 4)
 
 
 @pytest.fixture
@@ -53,6 +55,7 @@ def calls(monkeypatch) -> list:
     monkeypatch.setattr(cli, "_resolve_config_or_exit", lambda cli_overrides=None: Config())
     monkeypatch.setattr(cli, "_jobs_running", lambda engine: [])
     monkeypatch.setattr(cli, "_live_quarters", lambda engine, chash: list(QUARTERS))
+    monkeypatch.setattr(cli, "_first_daily_bar", lambda engine, tickers: FIRST_BAR)
     monkeypatch.setattr(cli, "_fill_missing_cik", rec("cik", 1))
     monkeypatch.setattr(cli, "_print_add_ticker_summary", lambda *a, **k: None)
     monkeypatch.setattr(ingest, "run_job", _fake_run_job)
@@ -282,3 +285,12 @@ def test_a_refused_symbol_ships_nothing(calls):
     with pytest.raises(typer.Exit):
         _run("NOPE", ship=True)
     assert _names(calls) == []
+
+
+def test_indicators_start_at_the_first_stored_bar_when_it_is_older(calls):
+    """A rebuilt ticker can hold bars older than the lookback (SOXX from
+    2003), and an indicator row left from before the rebuild is on the old
+    price scale."""
+    _run("vgt", etf=True)
+    (_, args, _), *_ = [c for c in calls if c[0] == "run_indicators"]
+    assert args[1] == FIRST_BAR

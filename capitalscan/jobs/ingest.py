@@ -101,6 +101,12 @@ class IngestReport:
     rows_flagged: int = 0
     tickers: list[str] = field(default_factory=list)
     notes: str | None = None
+    #: Tickers whose stored daily history this run rewrote, by a full
+    #: re-fetch for a new split or a back-adjustment. Their indicators and
+    #: events were computed from the old prices and need a rebuild
+    #: (2026-12-02: SOXX, APH, MNST, RUSHA, RUSHB and CTVA kept bands on the
+    #: pre-split scale for weeks).
+    history_rewritten: list[str] = field(default_factory=list)
 
 
 # ============ Run bookkeeping (invariant 6) ============
@@ -917,20 +923,29 @@ def _repair_divisors(
 
     row_day = pd.to_datetime(stored["ts"]).dt.date
     day_high = stored.groupby(row_day)["high"].max()
+    day_low = stored.groupby(row_day)["low"].min()
     daily_high = daily.set_index("d")["high"]
+    daily_low = daily.set_index("d")["low"]
 
     by_day: dict = {}
     unmatched: set = set()
     for d, hh in day_high.items():
-        dh = daily_high.get(d)
-        if dh is None or pd.isna(dh) or dh <= 0 or hh <= 0:
+        values = (daily_high.get(d), daily_low.get(d), hh, day_low.get(d))
+        if any(v is None or pd.isna(v) or v <= 0 for v in values):
             continue
-        observed = hh / dh
+        dh, dl, hl = float(values[0]), float(values[1]), float(values[3])  # type: ignore[arg-type]
+        # **The high and the low must name the same factor** (2026-12-02).
+        # One bad print moves one of them: HON's 14:30 bar of 2025-02-06
+        # printed a high of 222.35 beside ~210 for every other hour, the
+        # high alone read 1.045 and matched 1/0.9535, and the whole day was
+        # divided 3.6% too far. Its low read 1.0117, the segment's factor.
         pending = [r for ex, r in zip(ex_dates, valid_ratios) if ex > d]  # type: ignore[operator]
-        near = [f for f in _repair_factors(pending) if abs(observed / f - 1.0) <= tol]
-        if len(near) == 1:
-            by_day[d] = near[0]
-        elif abs(observed - 1.0) > tol:
+        factors = _repair_factors(pending)
+        by_high = [f for f in factors if abs((hh / dh) / f - 1.0) <= tol]
+        by_low = [f for f in factors if abs((hl / dl) / f - 1.0) <= tol]
+        if len(by_high) == 1 and by_high == by_low:
+            by_day[d] = by_high[0]
+        elif abs(hh / dh - 1.0) > tol or abs(hl / dl - 1.0) > tol:
             unmatched.add(d)
     divisor = row_day.map(lambda d: by_day.get(d, 1.0)).astype("float64")
     return divisor, unmatched
@@ -1023,9 +1038,10 @@ def run_hourly_split_repair(engine: Engine | None = None) -> IngestReport:
             # margin this used until 2026-11-29 let an unadjusted 1.057 day
             # pass as agreeing.
             adj_day = pd.to_datetime(adjusted["ts"]).dt.date
-            ratio = adjusted.groupby(adj_day)["high"].max() / daily.set_index("d")["high"]
+            hi = adjusted.groupby(adj_day)["high"].max() / daily.set_index("d")["high"]
+            lo = adjusted.groupby(adj_day)["low"].min() / daily.set_index("d")["low"]
             tol = DEFAULT_HOURLY_SPLIT_DETECTION.repair_match_tolerance
-            agrees = set(ratio.index[(ratio - 1.0).abs() <= tol])
+            agrees = set(hi.index[((hi - 1.0).abs() <= tol) & ((lo - 1.0).abs() <= tol)])
             changed = divisor.ne(1.0) & adj_day.isin(agrees)
             if not changed.any():
                 continue
@@ -1204,6 +1220,7 @@ def run_bars_daily(
                 f"[bold yellow]back-adjusted {len(adjusted)} ticker(s)[/bold yellow] "
                 f"for splits the vendor left unadjusted: {', '.join(sorted(adjusted))}"
             )
+        report.history_rewritten = sorted(set(refetched) | set(adjusted))
     return report
 
 

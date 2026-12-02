@@ -125,6 +125,35 @@ event that entered on it. Saved to `~/backups/retire-2026-11-28-*` on both.
 LEG and QRVO carry the same placeholder on their last day (BACKLOG
 2026-11-17), left as they are.
 
+### ~~A split's rewritten daily history kept its old indicators and events~~ FIXED 2026-12-02
+
+The nightly backtest harness failed `no_lookahead` on 2026-11-30 and 12-01.
+The violation was SOXX alone (jc 0.365, j5 0.613; EA, WBD and ROKU passed):
+its daily bars were re-fetched for the 3-for-1 of 2026-11-05 while its
+indicators before 2026-11-13 stayed on the pre-split scale, so close sat
+below the lower band on nearly every bar and 23,574 events fired. A sweep of
+every ticker's bb_mid/close found the same on APH and MNST (1.98), RUSHA and
+RUSHB (1.548) and CTVA (6.62). `refetch_history_for_new_splits` and
+`reconcile_daily_splits` rewrite every bar back to the first; the nightly
+recomputes five days. `run_bars_daily` now reports `history_rewritten`, and
+the nightly runs `_rebuild_history` for those tickers, the same steps
+`add-ticker` runs after its fetch, with indicators from the first stored
+bar. The six were rebuilt by hand with `cscan add-ticker` on 2026-12-02
+(APH, MNST, RUSHA, RUSHB, CTVA: 10,224 events where ~99,800 stood).
+**Open for the owner:** the predictions scored on those events before the
+rebuild (199 across the six) are an ADR 210 exclusion call. Test:
+`test_history_rebuild.py`.
+
+**Same day, the hourly repair's agreement check.** HON's 14:30 bar of
+2025-02-06 printed a 222.35 high beside ~210; the day-high ratio alone
+matched 1/0.9535 and the repair divided the day 3.6% too far (found by
+comparing each repaired day's factor with its neighbours against the
+2026-11-29 backup: 1 lone day of 3,203, none near 1.0). The high and the low
+must now name the same factor, and the written result must agree with daily
+on both. The day was restored by hand to 1.0117 (run_id
+`hourly_split_repair_manual_20261202_hon`). A dry run of the stricter rule
+writes 0 rows and leaves 136 days with a stray print as stored.
+
 ### ~~Hourly bars stay unadjusted for a split recorded after them~~ FIXED 2026-11-28
 
 `run_bars_hourly` adjusts at fetch time against the splits `corporate_actions`

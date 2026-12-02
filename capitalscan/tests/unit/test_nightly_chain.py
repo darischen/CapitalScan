@@ -115,6 +115,12 @@ def _no_real_nightly_io(monkeypatch):
     monkeypatch.setattr(cli, "_tickers_with_open_next_open", lambda *args, **kwargs: [])
 
 
+def _ingest_result(name: str):
+    """What a stubbed ingest step returns. `nightly` reads the daily fetch's
+    `history_rewritten` (2026-12-02); the rest return nothing it reads."""
+    return ingest.IngestReport(job=name, run_id="test") if name == "run_bars_daily" else None
+
+
 def _record_call(calls: list, name: str, result=None):
     def _fake(*args, **kwargs):
         calls.append({"name": name, "args": args, "kwargs": kwargs})
@@ -139,7 +145,7 @@ def test_nightly_calls_run_bars_hourly_with_daily_window(monkeypatch):
         "run_shares",
         "run_earnings",
     ]:
-        monkeypatch.setattr(ingest, name, _record_call(calls, name))
+        monkeypatch.setattr(ingest, name, _record_call(calls, name, _ingest_result(name)))
     for name in ["run_indicators", "run_events"]:
         monkeypatch.setattr(compute, name, _record_call(calls, name))
     monkeypatch.setattr(breadth_mod, "run_breadth", _record_call(calls, "run_breadth"))
@@ -198,7 +204,7 @@ def test_nightly_calls_run_path_capture_after_run_events(monkeypatch):
         "run_shares",
         "run_earnings",
     ]:
-        monkeypatch.setattr(ingest, name, _record_call(calls, name))
+        monkeypatch.setattr(ingest, name, _record_call(calls, name, _ingest_result(name)))
     for name in ["run_indicators", "run_events"]:
         monkeypatch.setattr(compute, name, _record_call(calls, name))
     monkeypatch.setattr(breadth_mod, "run_breadth", _record_call(calls, "run_breadth"))
@@ -440,7 +446,7 @@ class TestOutcomesRunsNightly:
             "run_shares",
             "run_earnings",
         ]:
-            monkeypatch.setattr(ingest, name, _record_call(calls, name))
+            monkeypatch.setattr(ingest, name, _record_call(calls, name, _ingest_result(name)))
         for name in ["run_indicators", "run_events"]:
             monkeypatch.setattr(compute, name, _record_call(calls, name))
         monkeypatch.setattr(breadth_mod, "run_breadth", _record_call(calls, "run_breadth"))
