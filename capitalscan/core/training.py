@@ -39,8 +39,10 @@ ETF_TICKERS: frozenset[str] = frozenset(
         "^DJI",
         "^NYA",
         "^VIX",
+        "IWM",
     }
 )
+# `IWM` added 2026-12-02 (requested from the site, ADR 212; Yahoo quoteType ETF).
 # `^VIX` added 2026-11-23 (owner): the CBOE volatility index, an index like
 # `^GSPC`, so no shares, sector or CIK. Yahoo reports its volume as 0, so
 # `vol_z_20d` is NULL for it and every other indicator computes.
