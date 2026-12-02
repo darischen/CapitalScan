@@ -9,6 +9,7 @@ and the refusal while another job runs (ADR 060).
 
 from __future__ import annotations
 
+import re
 from contextlib import contextmanager
 from datetime import date, datetime
 
@@ -294,3 +295,31 @@ def test_indicators_start_at_the_first_stored_bar_when_it_is_older(calls):
     _run("vgt", etf=True)
     (_, args, _), *_ = [c for c in calls if c[0] == "run_indicators"]
     assert args[1] == FIRST_BAR
+
+
+def test_the_add_ticker_command_is_add_ticker():
+    """A helper inserted between `@app.command` and its function takes the
+    command over silently (2026-12-02: `_first_daily_bar` became
+    `cscan add-ticker`, which then had no `--ship` or `--etf`). Every test
+    above calls `add_ticker()` directly, so only the registration proves it."""
+    commands = {c.name: c.callback for c in cli.app.registered_commands}
+    assert commands["add-ticker"] is cli.add_ticker
+
+
+def test_no_private_helper_is_registered_as_a_command():
+    private = sorted(
+        c.name or ""
+        for c in cli.app.registered_commands
+        if c.callback is not None and c.callback.__name__.startswith("_")
+    )
+    assert private == []
+
+
+def test_add_ticker_accepts_its_flags_from_the_command_line():
+    from typer.testing import CliRunner
+
+    out = CliRunner().invoke(cli.app, ["add-ticker", "--help"], env={"COLUMNS": "200"})
+    assert out.exit_code == 0
+    # CI forces colour, and rich styles "-" and "-ship" separately.
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", out.output)
+    assert "--ship" in plain and "--etf" in plain
