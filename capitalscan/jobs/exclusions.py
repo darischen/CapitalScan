@@ -43,6 +43,14 @@ MISSING_SQL = (
 #: for it finds every reader.
 NOT_EXCLUDED = "NOT EXISTS (SELECT 1 FROM forward_log_exclusions x WHERE x.prediction_id = p.id)"
 
+#: **ADR 213.** A live prediction scored through its slot shares its event
+#: with a later prediction. The earlier is the record (ADR 195), so every
+#: reader that measures the model skips the later one, beside
+#: `NOT_EXCLUDED`. The row stays; only the measurement passes it by.
+NOT_SUPERSEDED = (
+    "NOT EXISTS (SELECT 1 FROM forward_log_slot_links s WHERE s.superseded_prediction_id = p.id)"
+)
+
 
 @dataclass
 class ExcludeReport:

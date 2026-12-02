@@ -39,7 +39,7 @@ from datetime import UTC, datetime
 from sqlalchemy import Engine, text
 
 from capitalscan.jobs import db_io, ingest
-from capitalscan.jobs.exclusions import NOT_EXCLUDED
+from capitalscan.jobs.exclusions import NOT_EXCLUDED, NOT_SUPERSEDED
 
 #: The threshold whose Brier score is stored per row. Matches
 #: `research.predict.HEADLINE`: it is the field with the best combination
@@ -94,6 +94,16 @@ def _pinball_sql() -> str:
     return "(" + " + ".join(terms) + f") / {len(FAN)}.0"
 
 
+#: **ADR 213.** The event a prediction resolves against: its own link, or
+#: for a live row whose event another prediction owns, the event its slot
+#: names in `forward_log_slot_links`. A link exists only for a row whose own
+#: `event_id` is NULL or dangling, so it wins when present.
+RESOLVED_EVENT_JOIN = (
+    "LEFT JOIN forward_log_slot_links sl ON sl.prediction_id = p.id\n"
+    "  JOIN events e ON e.id = CASE WHEN sl.prediction_id IS NOT NULL "
+    "THEN sl.event_id ELSE p.event_id END"
+)
+
 RESOLVE_SQL = """
 INSERT INTO outcomes (
     prediction_id, realized_ret_5d, realized_mfe, realized_mae,
@@ -117,7 +127,7 @@ SELECT p.id,
             ELSE power(p.p_touch_3 - (e.peak_ret_5d >= 0.03)::int, 2) END,
        :now
   FROM predictions p
-  JOIN events e ON e.id = p.event_id
+  {resolved_event}
  WHERE e.peak_ret_5d IS NOT NULL
    AND e.fwd_ret_5d IS NOT NULL
 ON CONFLICT (prediction_id) DO NOTHING
@@ -128,7 +138,7 @@ SELECT count(*) FILTER (WHERE o.prediction_id IS NOT NULL)                  AS a
        count(*) FILTER (WHERE o.prediction_id IS NULL
                           AND e.peak_ret_5d IS NULL)                        AS pending
   FROM predictions p
-  JOIN events e ON e.id = p.event_id
+  {resolved_event}
   LEFT JOIN outcomes o ON o.prediction_id = p.id
 """
 
@@ -145,14 +155,17 @@ def run_outcomes(engine: Engine | None = None) -> OutcomeReport:
 
     with ingest.run_job(engine, "outcomes", {"adr": 174, "design": "7.8"}) as run:
         with engine.begin() as conn:
-            before = conn.execute(text(COUNTS_SQL)).one()
+            counts_sql = text(COUNTS_SQL.format(resolved_event=RESOLVED_EVENT_JOIN))
+            before = conn.execute(counts_sql).one()
             report.already = int(before.already)
             result = conn.execute(
-                text(RESOLVE_SQL.format(pinball=_pinball_sql())),
+                text(
+                    RESOLVE_SQL.format(pinball=_pinball_sql(), resolved_event=RESOLVED_EVENT_JOIN)
+                ),
                 {"now": datetime.now(UTC)},
             )
             report.resolved = int(result.rowcount or 0)
-            report.pending = int(conn.execute(text(COUNTS_SQL)).one().pending)
+            report.pending = int(conn.execute(counts_sql).one().pending)
 
         run.rows_written = report.resolved
         run.notes = report.summary()
@@ -169,7 +182,8 @@ SELECT count(*)                                   AS n,
        max(p.as_of)                               AS last_pred
   FROM outcomes o JOIN predictions p ON p.id = o.prediction_id
  WHERE {not_excluded}
-""".format(not_excluded=NOT_EXCLUDED)
+   AND {not_superseded}
+""".format(not_excluded=NOT_EXCLUDED, not_superseded=NOT_SUPERSEDED)
 
 
 def score(engine: Engine | None = None) -> dict[str, float | None]:

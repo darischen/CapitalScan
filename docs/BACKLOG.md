@@ -75,7 +75,7 @@ research for the `probe.cofire_count := OLD.cofire_count` line and
 `sync._skip_compare("events")`. Also check that `event_cofire` on serving
 has a row count matching research for `f183b0f5209a4677`.
 
-### Poller predictions adopted unlinked stay unlinked (found 2026-11-28)
+### ~~Poller predictions adopted unlinked stay unlinked~~ DECIDED 2026-12-02 (ADR 213)
 
 489 live-generation predictions the Pi wrote are permanently unlinked:
 research's own `predict` row claimed each one's event first, and ADR 195
@@ -91,6 +91,13 @@ linkable, 489 `collision`, 81 `no_slot`, 1 `ambiguous`. **Still open**: the
 489 keep research's end-of-day score in the forward log, not the one the
 reader saw. Recovering the live number would mean rewriting a recorded
 prediction, which needs its own ADR.
+
+**ADR 213, 2026-12-02 (owner).** No rewrite: `forward_log_slot_links`
+records each collided live row, the event its slot names and the later
+prediction on it; `outcomes` resolves the live row through the link, and
+the readers that measure the model skip the later row (`NOT_SUPERSEDED`).
+The nightly relink writes links from then on; the existing rows were linked
+by one `relink_adopted_predictions(engine, since=None)` after the migration.
 
 ### ~~A ticker rebuild leaves the corrupt slots it did not reproduce~~ FIXED 2026-11-28
 

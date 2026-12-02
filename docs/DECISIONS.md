@@ -271,6 +271,7 @@ with a fifth promotion check and a kill criterion of its own fixed in advance.
 | 210 | Corrupt forward-log rows are excluded by a separate table, never edited | **Decided 2026-11-24 (owner).** 50 predictions scored or resolved on corrupt prices: EMBJ (split repair divided its history by 4 nine times, returns to 17,892), SNDK (partial vendor adjustment), MNST, APH and CTVA (unadjusted splits in Aug-Sep). `forward_log_exclusions` holds one row per prediction with a reason, `run_id` and `git_sha`; `predictions` and `outcomes` are untouched (ADR 029, ADR 195). Every reader that measures the model filters on it. Ids are named by hand from an audit against current bars, never matched by rule. Migration `a3c9e1f7b204`. No `config_hash` move |
 | 211 | `cofire_count` reaches serving through its own table, and a moved count stops re-shipping events | **Decided 2026-11-29 (owner).** The 2026-11-28 weekly moved `cofire_count` on 5,893,689 events after the MNST, APH and CTVA split repairs; the `modified_at` trigger stamped each and the nightly sync ran past `RuntimeMaxSec=4h` twice. `event_cofire` (~44k rows per generation) carries the count to serving, `finalize_cofire` rebuilds it, the trigger ignores `events.cofire_count`, and `v_screen`, `v_screen_live` and `v_watchlist` join it. Research readers are unchanged. Migration `d5e81c3a7f02`. No `config_hash` move |
 | 212 | The site can request a ticker, behind a server-checked password | **Decided 2026-11-30 (owner).** Search offers "Request this ticker" for an untracked symbol. The password is checked on the server against a scrypt hash in the Pi's `.env.local`; failures are rate-limited per client and globally. The write uses its own role with `SELECT, INSERT` on serving's `ticker_requests` only. `cscan ticker-requests` on `wivie` drains the queue every two minutes under the nightly lock, defers while a job runs, and runs `add-ticker --ship`. **Amended the same day:** an unlisted fund opens a PR adding it to both lists and waits for the owner's merge. Migration `e9c47a1b3d26`. No `config_hash` move |
+| 213 | A live prediction whose event another prediction owns is scored through its slot | **Decided 2026-12-02 (owner).** Leaves ADR 195 and 210 standing. A live row adopted with no event, whose event research wrote and scored later, cannot link (one event, one prediction) and was never scored: 489 on 2026-11-29. `forward_log_slot_links` records the live row, the event its slot names, and the later prediction on that event; `outcomes` resolves the live row through it; readers that measure the model skip the later row (`NOT_SUPERSEDED`), because the first score is the record. Migration `b5d2f8e41a97`. No `config_hash` move |
 
 ---
 
@@ -11426,3 +11427,63 @@ A fund waiting on a PR does not use a build slot. Opening the PR is the
 only thing automated: **the owner's merge is still the decision ADR 147
 and 154 require**, and nothing pulls `wivie` after it. A failure to open
 the PR fails the request rather than retrying every tick.
+
+---
+
+## 213. A live prediction whose event another prediction owns is scored through its slot
+
+Status: Decided 2026-12-02 (owner), choosing "score live rows by slot" from
+three options. Migration `b5d2f8e41a97`. No `config_hash` move. Leaves ADR
+195 and ADR 210 standing.
+
+The problem. The Pi scores a signal live during the session, and the
+nightly adopts that row into research (ADR 197). When research had no event
+for the slot at adoption, because Yahoo revised a bar after the 13:15 fetch,
+the row was adopted with `event_id` NULL. A later run wrote the event, and
+research's own `predict` scored it. From then on the live row could not
+link: `predictions_event_id` allows one prediction per event, and ADR 195
+forbids rewriting either row. The nightly retry added on 2026-11-28 counts
+these as `collision`. On 2026-11-29, 489 live rows sat this way, unscored,
+while the forward log scored research's end-of-day number for the same
+signals, which no reader saw.
+
+The options put to the owner: leave it; let the live row replace research's
+(a rewrite ADR 195 forbids); or score the live row by its slot without
+rewriting anything. The owner chose the third.
+
+Decision.
+
+1. `forward_log_slot_links(prediction_id, event_id,
+   superseded_prediction_id, linked_at, run_id, git_sha)`, one row per live
+   prediction, insert-only, `ON DELETE CASCADE` from `predictions` on the
+   live row.
+2. The nightly relink writes a link for a collided row when its slot names
+   exactly one event, that event has exactly one owner, no second live row
+   names the same event, the live row was written before the owner, and no
+   outcome exists for the live row. An owner written first stays the
+   record and the row is counted as `owner_first`.
+3. `outcomes` resolves each prediction against its link's event when a link
+   exists, else its own `event_id` (`outcomes.RESOLVED_EVENT_JOIN`).
+4. Every reader that measures the model skips the superseded row:
+   `outcomes.score`, the web reliability table, the recent realised rate and
+   the ticker page's latest prediction. The clause is spelled once in
+   Python (`jobs/exclusions.py::NOT_SUPERSEDED`) and once in the web
+   (`lib/reliability.ts`), pinned to the same text, beside ADR 210's
+   `NOT_EXCLUDED`.
+5. The table ships to serving keyed on `prediction_id`, after
+   `predictions`, with `event_id` NULL: event ids are minted per store (ADR
+   163), and serving's readers need only the two prediction ids, which sync
+   keeps. It is in the daily backup (ADR 206).
+
+Why the earlier row. ADR 195 makes the first score a signal receives its
+record. The live row is that score, and it is the number a reader saw. Both
+rows were written before the outcome existed, so neither choice contaminates
+the forward log; this one keeps one measured row per event and makes it the
+one shown.
+
+What it does not change. Neither prediction row is edited. A row an outcome
+already resolved is never linked. Research's superseded row stays in
+`predictions` and keeps any outcome it has; only the measurement passes it
+by. The recent realised rate joins `events` on `p.event_id` for the side, so
+a live row whose serving event was swept drops out of that panel as it did
+before; the reliability table, which needs no side, counts it.

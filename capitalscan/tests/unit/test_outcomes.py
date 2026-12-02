@@ -9,6 +9,7 @@ are the ones that would let contamination back in without any test failing.
 from __future__ import annotations
 
 from capitalscan.jobs import outcomes as oc
+from capitalscan.jobs.exclusions import NOT_EXCLUDED, NOT_SUPERSEDED
 from capitalscan.tests.unit._probe import code_of
 
 
@@ -23,7 +24,21 @@ class TestItOnlyResolvesClosedWindows:
         """`(ticker, as_of)` is not a key: a name can fire twice in one day
         on opposite sides, and scoring one side's prediction against the
         other's outcome would be silently wrong."""
-        assert "e.id = p.event_id" in oc.RESOLVE_SQL
+        assert "{resolved_event}" in oc.RESOLVE_SQL
+        assert "{resolved_event}" in oc.COUNTS_SQL
+        assert "JOIN events e ON e.id = CASE" in oc.RESOLVED_EVENT_JOIN
+
+    def test_a_slot_link_wins_over_a_null_or_dangling_event_id(self) -> None:
+        """ADR 213: a live row whose event another prediction owns resolves
+        through `forward_log_slot_links`; every other row through its own
+        `event_id`, as before."""
+        join = oc.RESOLVED_EVENT_JOIN
+        assert "LEFT JOIN forward_log_slot_links sl ON sl.prediction_id = p.id" in join
+        assert "WHEN sl.prediction_id IS NOT NULL THEN sl.event_id ELSE p.event_id END" in join
+
+    def test_the_score_skips_a_superseded_row_beside_an_excluded_one(self) -> None:
+        assert NOT_EXCLUDED in oc.SCORE_SQL
+        assert NOT_SUPERSEDED in oc.SCORE_SQL
 
 
 class TestARecordedOutcomeIsNeverRewritten:
