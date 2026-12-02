@@ -567,6 +567,48 @@ Verify after a reboot: `systemctl list-timers 'capitalscan-*'` shows the
 next elapse, and `journalctl -u capitalscan-nightly --since "$(uptime -s)"`
 shows whether the boot fire ran or `skip`ped.
 
+### Skipping one boot's catch-up (2026-12-02)
+
+A planned reboot at 01:22 PT (kernel 6.12.107 to 6.12.118, all three
+CapitalScan peers and Regicide cleared first) queued nightly for 01:25:56
+and weekly for 02:33. `cscan resume-check` would have skipped weekly
+(`completed 2026-11-28 01:53 this period`) but **run nightly** (`last ok
+run (2026-12-01 13:15) was a previous period`): a full chain three hours
+before the 05:30 premarket runs the same one, on top of another session's
+rebuild. Check before a planned reboot with `cscan resume-check nightly`
+and `cscan resume-check weekly`; exit 3 means it would skip.
+
+Two systemd behaviours make this harder than stopping the timer:
+
+- **A timer started after its `OnBootSec` point fires immediately.**
+  `systemctl stop` then `start` later does not dodge the boot fire; it
+  delivers it the moment the timer starts.
+- **An empty `OnBootSec=` in a drop-in clears every trigger**, the
+  `OnCalendar` lines included, and `start` then fails with "bad unit file
+  setting". The drop-in must restate the calendar.
+
+What worked: stop both timers inside the three-minute window, then a
+**runtime** drop-in, which lives under `/run` and is gone at the next boot,
+so ADR 160 still covers a real power loss:
+
+```
+# /run/systemd/system/capitalscan-nightly.timer.d/no-boot-catchup.conf
+[Timer]
+OnBootSec=
+OnCalendar=Sun,Mon,Tue,Wed,Thu,Fri *-*-* 13:15:00
+OnCalendar=Sun,Mon,Tue,Wed,Thu,Fri *-*-* 19:00:00
+
+# /run/systemd/system/capitalscan-weekly.timer.d/no-boot-catchup.conf
+[Timer]
+OnBootSec=
+OnCalendar=Sat *-*-* 00:00:00
+```
+
+then `systemctl daemon-reload` and `systemctl start` both timers. Copy the
+`OnCalendar` lines from the unit files at the time, not from here. The
+Pi's poller timer needs none of this: its wrapper exits cleanly outside a
+session.
+
 ## resume-check compares wall-clock digits, and here is why the tzinfo lies
 
 `scheduled_runs.record` writes `actual_start = datetime.now()` — a naive
