@@ -2319,7 +2319,6 @@ def _score_from_artifact(engine, chash: str) -> str:
     return f"{report.rows_written:,} written"
 
 
-@app.command(name="add-ticker")
 def _first_daily_bar(engine, tickers: list[str]) -> date | None:
     """The earliest stored daily bar across `tickers`, or None."""
     from sqlalchemy import text
@@ -2406,6 +2405,7 @@ def _rebuild_history(engine, tickers: list[str], config, chash: str, start: date
     return dropped
 
 
+@app.command(name="add-ticker")
 def add_ticker(
     symbols: str = typer.Argument(
         ..., help="Comma-separated symbols as Yahoo spells them, e.g. VGT or ^GSPC"

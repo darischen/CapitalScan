@@ -295,3 +295,15 @@ def test_once_the_lists_hold_it_a_requested_fund_builds_as_a_fund() -> None:
     proposer = _Proposer({"SCHD": _PR(7, "MERGED")})
     _, calls = _run(serving, quote={"SCHD": "ETF"}, etfs=frozenset({"SCHD"}), proposer=proposer)
     assert calls == [("SCHD", True)]
+
+
+def test_a_rich_error_panel_keeps_its_message_not_its_border() -> None:
+    """IWM, 2026-12-02: the popup showed only box-drawing characters."""
+    panel = (
+        "Usage: cscan add-ticker [OPTIONS] {engine} {tickers}...\n"
+        "╭─ Error ───╮\n"
+        "│ No such option: --ship (Possible options: --help) │\n"
+        "╰────────╯\n"
+    )
+    detail = tr.summarize("IWM", 2, panel)
+    assert detail.splitlines()[-1] == "No such option: --ship (Possible options: --help)"

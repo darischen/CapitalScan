@@ -200,9 +200,24 @@ def summarize(symbol: str, code: int, output: str) -> str:
     return tail(output)
 
 
+#: Characters `rich` draws its error panels with.
+_BOX = "│─╭╮╰╯"
+
+
+def unbox(output: str) -> str:
+    """`output` with `rich` panel borders removed and each line trimmed.
+
+    typer prints a usage error inside a panel, so the end of the output is
+    a border line, and that border was all `detail` kept for IWM on
+    2026-12-02 ("No such option: --ship" was inside the box).
+    """
+    lines = (line.strip().strip(_BOX).strip() for line in output.splitlines())
+    return "\n".join(line for line in lines if line)
+
+
 def tail(output: str, limit: int = DETAIL_CHARS) -> str:
     """The end of a command's output, where its verdict is."""
-    output = output.strip()
+    output = unbox(output).strip()
     return output if len(output) <= limit else "…" + output[-limit:]
 
 
