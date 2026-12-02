@@ -199,6 +199,9 @@ describe("parameterisation", () => {
     // ADR 210: the forward-log exclusion clause, a module constant with no
     // caller input. Pinned to the Python spelling by test_exclusions.py.
     "${NOT_EXCLUDED}",
+    // ADR 213: the superseded-row clause beside it, also a module constant
+    // with no caller input. Pinned to the Python spelling by test_slot_links.py.
+    "${NOT_SUPERSEDED}",
     // The screener's ORDER BY. `orderBy` returns either the default clause
     // or a string built from `SORT_COLUMNS`, a frozen map; the only thing a
     // request chooses is which *key* of that map to use, and `isSortKey`
