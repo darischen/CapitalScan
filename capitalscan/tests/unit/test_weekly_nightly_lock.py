@@ -58,11 +58,29 @@ class TestShellWrapper:
         )
 
     def test_nightly_and_premarket_still_skip_on_a_held_lock(self):
-        # The other half of the arrangement: what makes a held lock mean
-        # "skip" for them is the existing non-blocking flock.
+        # The other half of the arrangement: a lock held past the grace
+        # wait still means "skip", with exit 0.
         sh = _sh()
-        assert "if ! flock -n 9; then" in sh
+        assert 'if ! flock -w "$LOCK_GRACE_SEC" 9; then' in sh
+        assert "exit 0" in sh.split('flock -w "$LOCK_GRACE_SEC" 9', 1)[1].split("fi", 1)[0]
         assert "LOCKJOB=nightly" in sh
+
+    def test_the_grace_outlasts_a_ticker_request_check_and_nothing_longer(self):
+        # 2026-11-30 and 12-01: the ticker-requests tick on `*:0/2` held
+        # nightly.lock at 05:30:00 and the premarket exited 0 unrun. The
+        # wait covers that tick and a ticker build (about 5 min), and stays
+        # inside the premarket's hour before 06:30.
+        m = re.search(r"^LOCK_GRACE_SEC=(\d+)$", _sh(), re.M)
+        assert m
+        grace = int(m.group(1))
+        timer = (REPO / "scripts" / "systemd" / "capitalscan-ticker-requests.timer").read_text()
+        assert "OnCalendar=*:0/2" in timer
+        assert 6 * 60 <= grace <= 20 * 60
+
+    def test_premarket_checks_the_session_again_after_the_wait(self):
+        after = _sh().split('flock -w "$LOCK_GRACE_SEC" 9', 1)[1]
+        assert '"$JOB" = premarket' in after.split("resume-check", 1)[0]
+        assert ">= 630" in after.split("resume-check", 1)[0]
 
 
 class TestPowerShellMirror:

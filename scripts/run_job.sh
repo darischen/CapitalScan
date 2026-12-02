@@ -66,12 +66,29 @@ mkdir -p "$LOGDIR"
 LOG="$LOGDIR/${JOB}_$(date +%Y_%m_%d).log"
 
 # --- single-instance lock (before touching the log) ------------------
-# Non-blocking: a losing invocation must not truncate the winner's log or
-# start a second writer. The message goes to stderr because the tee to the
-# day's log is not set up yet.
+# A losing invocation must not truncate the winner's log or start a second
+# writer. The message goes to stderr because the tee to the day's log is not
+# set up yet.
+#
+# **A short wait, not non-blocking (2026-12-02).** `capitalscan-ticker-requests`
+# (ADR 212) takes nightly.lock every two minutes, on `*:0/2`, and holds it
+# about two seconds to find an empty queue. 05:30 is an even minute, so the
+# premarket lost that race on 2026-11-30 and 2026-12-01, exited 0, and did
+# not run either day. LOCK_GRACE_SEC outlasts that check and a ticker
+# request that builds a ticker (`add-ticker --ship`, about 5 min), and stays
+# far short of a real nightly or weekly, which still win: the loser exits 0,
+# as before. Premarket has an hour to 06:30, so 15 min fits inside it.
+# resume-check below runs after the lock, so a trigger that waited behind a
+# finished chain still skips.
+LOCK_GRACE_SEC=900
 exec 9>"$LOGDIR/${LOCKJOB}.lock"
-if ! flock -n 9; then
-  echo "[$JOB] $(date '+%Y-%m-%d %H:%M:%S') another run holds the lock; exiting 0" >&2
+if ! flock -w "$LOCK_GRACE_SEC" 9; then
+  echo "[$JOB] $(date '+%Y-%m-%d %H:%M:%S') another run held the lock for ${LOCK_GRACE_SEC}s; exiting 0" >&2
+  exit 0
+fi
+# The 06:30 check above ran before the wait. Run it again after.
+if [ "$JOB" = premarket ] && (( 10#$(date +%H%M) >= 630 )); then
+  echo "[premarket] $(date '+%Y-%m-%d %H:%M:%S') past 06:30 after the lock wait; not starting into the session" >&2
   exit 0
 fi
 
