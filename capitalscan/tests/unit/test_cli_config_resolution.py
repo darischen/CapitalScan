@@ -507,6 +507,10 @@ def _patch_nightly_io(monkeypatch):
         "run_earnings",
     ):
         monkeypatch.setattr(ingest, name, lambda *a, **k: None)
+    # `nightly` reads the daily fetch's `history_rewritten` (2026-12-02).
+    monkeypatch.setattr(
+        ingest, "run_bars_daily", lambda *a, **k: ingest.IngestReport(job="d", run_id="t")
+    )
     # ADR 202's session-bar catch-up reads `bars` before `indicators`.
     monkeypatch.setattr(ingest, "tickers_missing_session", lambda *a, **k: [])
     # The stale-ticker report (2026-11-18) reads `tickers` and `bars`.

@@ -84,7 +84,7 @@ def _run(state: dict[str, Any]) -> Any:
 def test_an_unadjusted_day_is_divided_by_the_split(wired: dict[str, Any]) -> None:
     wired["splits"] = [("SOXX", date(2026, 11, 5), 3.0)]
     wired["stored"] = _hourly("2026-10-30", 510.0)
-    wired["daily"] = [("SOXX", date(2026, 10, 30), 170.0, 160.0)]
+    wired["daily"] = [("SOXX", date(2026, 10, 30), 170.0, 508.0 / 3)]
     report = _run(wired)
     assert wired["job"] == "hourly_split_repair"
     (table, frame, update_columns), *_ = wired["written"]
@@ -103,7 +103,7 @@ def test_a_day_already_adjusted_is_left_alone(wired: dict[str, Any]) -> None:
     """A second run finds every day near 1.0 and writes nothing."""
     wired["splits"] = [("SOXX", date(2026, 11, 5), 3.0)]
     wired["stored"] = _hourly("2026-10-30", 170.0)
-    wired["daily"] = [("SOXX", date(2026, 10, 30), 170.0, 160.0)]
+    wired["daily"] = [("SOXX", date(2026, 10, 30), 170.0, 168.0)]
     assert _run(wired).rows_written == 0
     assert wired["written"] == []
 
@@ -132,7 +132,7 @@ def test_a_spin_off_ratio_near_one_is_divided(wired: dict[str, Any]) -> None:
     could neither resolve nor refuse."""
     wired["splits"] = [("SPGI", date(2026, 7, 1), 1.057)]
     wired["stored"] = _hourly("2026-03-02", 528.5, "SPGI")
-    wired["daily"] = [("SPGI", date(2026, 3, 2), 500.0, 490.0)]
+    wired["daily"] = [("SPGI", date(2026, 3, 2), 500.0, 526.5 / 1.057)]
     _run(wired)
     (_, frame, _), *_ = wired["written"]
     assert frame["high"].tolist() == [500.0, 500.0, 500.0]
@@ -153,7 +153,7 @@ def test_a_day_adjusted_for_one_split_of_two_takes_the_other(wired: dict[str, An
     """DD 2025-10-02 to 10-31 read 0.3333: the 2.39 applied, the 1-for-3 not."""
     wired["splits"] = [("DD", date(2025, 11, 3), 2.39), ("DD", date(2026, 6, 24), 1 / 3)]
     wired["stored"] = _hourly("2025-10-02", 30.0, "DD")
-    wired["daily"] = [("DD", date(2025, 10, 2), 90.0, 85.0)]
+    wired["daily"] = [("DD", date(2025, 10, 2), 90.0, 84.0)]
     _run(wired)
     (_, frame, _), *_ = wired["written"]
     assert frame["high"].tolist() == [90.0, 90.0, 90.0]
@@ -163,7 +163,7 @@ def test_a_day_divided_twice_is_multiplied_back(wired: dict[str, Any]) -> None:
     """PANW read 0.500 for the six sessions before its 2-for-1."""
     wired["splits"] = [("PANW", date(2024, 12, 16), 2.0)]
     wired["stored"] = _hourly("2024-12-06", 100.0, "PANW")
-    wired["daily"] = [("PANW", date(2024, 12, 6), 200.0, 195.0)]
+    wired["daily"] = [("PANW", date(2024, 12, 6), 200.0, 196.0)]
     _run(wired)
     (_, frame, _), *_ = wired["written"]
     assert frame["high"].tolist() == [200.0, 200.0, 200.0]
@@ -189,3 +189,18 @@ def test_nightly_repairs_after_actions_and_before_the_backtest() -> None:
     repair = source.index("ingest.run_hourly_split_repair(")
     backtest = source.index("backtest(")
     assert actions < repair < backtest
+
+
+def test_one_bad_print_does_not_choose_the_factor(wired: dict[str, Any]) -> None:
+    """HON 2025-02-06: one hour printed a 222.35 high beside ~210. The high
+    alone matched 1/0.9535 and divided the day 3.6% too far; the low still
+    read the segment's 1.0117. High and low disagree, so the day stays."""
+    wired["splits"] = [("HON", date(2025, 10, 30), 1.061), ("HON", date(2026, 6, 29), 0.9535)]
+    rows = _hourly("2025-02-06", 210.5, "HON")
+    rows[1] = dict(rows[1], high=222.35)
+    wired["stored"] = rows
+    daily_high, daily_low = 210.5 / 1.0117, 208.5 / 1.0117
+    wired["daily"] = [("HON", date(2025, 2, 6), daily_high, daily_low)]
+    report = _run(wired)
+    assert wired["written"] == []
+    assert "1 day(s) left as stored" in report.notes
