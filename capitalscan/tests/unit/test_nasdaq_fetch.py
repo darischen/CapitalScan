@@ -289,6 +289,7 @@ class TestETFsSkipTheSecEndpoints:
                 "^DJI",
                 "^NYA",
                 "^VIX",
+                "IWM",
             }
         )
 
