@@ -9,6 +9,7 @@ and the refusal while another job runs (ADR 060).
 
 from __future__ import annotations
 
+import re
 from contextlib import contextmanager
 from datetime import date, datetime
 
@@ -319,4 +320,6 @@ def test_add_ticker_accepts_its_flags_from_the_command_line():
 
     out = CliRunner().invoke(cli.app, ["add-ticker", "--help"], env={"COLUMNS": "200"})
     assert out.exit_code == 0
-    assert "--ship" in out.output and "--etf" in out.output
+    # CI forces colour, and rich styles "-" and "-ship" separately.
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", out.output)
+    assert "--ship" in plain and "--etf" in plain
