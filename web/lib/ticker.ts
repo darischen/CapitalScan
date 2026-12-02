@@ -1,5 +1,5 @@
 import { num, query } from "./db";
-import { NOT_EXCLUDED, recentRealisedOrNone } from "./reliability";
+import { NOT_EXCLUDED, NOT_SUPERSEDED, recentRealisedOrNone } from "./reliability";
 import { EQUITY_LOOKBACK_SESSIONS, compoundEquity } from "./equity";
 import {
   allBands,
@@ -970,6 +970,9 @@ export async function latestPrediction(
         -- last said. EMBJ's 0.856 of 2026-11-18 came from a history divided
         -- by 4 nine times.
         AND ${NOT_EXCLUDED}
+        -- ADR 213: the later of two predictions on one event is not what
+        -- the model first said; the live row it shares with is.
+        AND ${NOT_SUPERSEDED}
       ORDER BY p.as_of DESC, p.id DESC
       LIMIT 1`,
     [sym],

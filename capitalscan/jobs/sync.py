@@ -1217,6 +1217,16 @@ def _tables(cutoff: date, config_hash: str) -> tuple[SyncTable, ...]:
             "SELECT * FROM forward_log_exclusions",
             ("prediction_id",),
         ),
+        # ADR 213. Keyed and ordered like `forward_log_exclusions`; both
+        # prediction ids keep their research values on serving. `event_id`
+        # ships NULL: event ids are minted per store (ADR 163), so research's
+        # would name an unrelated serving event, and no serving reader needs it.
+        SyncTable(
+            "forward_log_slot_links",
+            "SELECT prediction_id, NULL::bigint AS event_id, superseded_prediction_id, "
+            "linked_at, run_id, git_sha FROM forward_log_slot_links",
+            ("prediction_id",),
+        ),
         SyncTable("positions", "SELECT * FROM positions", ("id",)),
         # **Last, and the position is the whole point.**
         #
@@ -1764,7 +1774,9 @@ RELINK_READ_SQL = (
     "AND (p.event_id IS NULL "
     "  OR NOT EXISTS (SELECT 1 FROM events e WHERE e.id = p.event_id)) "
     "AND NOT EXISTS (SELECT 1 FROM outcomes o WHERE o.prediction_id = p.id) "
-    "AND NOT EXISTS (SELECT 1 FROM forward_log_exclusions x WHERE x.prediction_id = p.id)"
+    "AND NOT EXISTS (SELECT 1 FROM forward_log_exclusions x WHERE x.prediction_id = p.id) "
+    # ADR 213: a row already scored through its slot has nothing to relink.
+    "AND NOT EXISTS (SELECT 1 FROM forward_log_slot_links s WHERE s.prediction_id = p.id)"
 )
 
 # **Compare-and-set on the link the read saw.** `IS NOT DISTINCT FROM`
@@ -1825,37 +1837,134 @@ def resolve_unlinked(frame: pd.DataFrame, engine: Engine) -> tuple[pd.DataFrame,
     alone: the slot, then a different row already owning the event, then
     two of these rows claiming one event. Returns the frame and the four
     counts under the names the nightly log already uses."""
+    frame, reasons, _collided = resolve_unlinked_with_collisions(frame, engine)
+    return frame, reasons
+
+
+def resolve_unlinked_with_collisions(
+    frame: pd.DataFrame, engine: Engine
+) -> tuple[pd.DataFrame, dict[str, int], pd.DataFrame]:
+    """`resolve_unlinked`, plus the rows the collision step unlinked, each
+    with the event its slot named in `slot_event_id` (ADR 213)."""
     if frame.empty:
-        return frame, {"no_slot": 0, "ambiguous": 0, "collision": 0, "duplicate_target": 0}
+        zero = {"no_slot": 0, "ambiguous": 0, "collision": 0, "duplicate_target": 0}
+        return frame, zero, frame.assign(slot_event_id=pd.Series(dtype="Int64"))
     frame, no_slot, ambiguous = _apply_slot_remap(frame, engine)
+    slotted = frame["event_id"]
     frame, collision = _null_inbound_remap_collisions(
         frame, engine, "predictions", ("id",), _PREDICTIONS_EVENT_REMAP
     )
+    hit = slotted.notna() & frame["event_id"].isna()
+    collided = frame.loc[hit].assign(slot_event_id=slotted[hit])
     frame, duplicate_target = _null_duplicate_slot_targets(frame)
-    return frame, {
+    reasons = {
         "no_slot": no_slot,
         "ambiguous": ambiguous,
         "collision": collision,
         "duplicate_target": duplicate_target,
     }
+    return frame, reasons, collided
+
+
+# **ADR 213.** The owner of each collided event, and when it was written:
+# the earlier of two predictions on one event is the record (ADR 195).
+SLOT_OWNER_SQL = (
+    "SELECT event_id AS slot_event_id, id AS owner_id, created_at AS owner_created_at "
+    "FROM predictions WHERE event_id = ANY(CAST(:events AS bigint[]))"
+)
+
+SLOT_LINK_WRITE_SQL = """
+INSERT INTO forward_log_slot_links
+       (prediction_id, event_id, superseded_prediction_id, run_id, git_sha)
+SELECT m.id, m.event_id, m.owner, :run_id, :git_sha
+  FROM unnest(
+      CAST(:ids AS bigint[]), CAST(:event_ids AS bigint[]), CAST(:owners AS bigint[])
+  ) AS m(id, event_id, owner)
+ WHERE NOT EXISTS (SELECT 1 FROM outcomes o WHERE o.prediction_id = m.id)
+ON CONFLICT (prediction_id) DO NOTHING
+"""
+
+
+def plan_slot_links(collided: pd.DataFrame, owners: pd.DataFrame) -> tuple[pd.DataFrame, int]:
+    """Which collided live rows to score through their slot (ADR 213).
+
+    A row links when its slot's event has exactly one owner, no second live
+    row in this batch names the same event, and the live row was written
+    first. Returns `(links, owner_first)`: `links` has `id`,
+    `slot_event_id` and `owner_id`; `owner_first` counts rows left alone
+    because the owner came first, which ADR 195 makes the record.
+    """
+    cols = ["id", "slot_event_id", "owner_id"]
+    if collided.empty or owners.empty:
+        return pd.DataFrame(columns=cols), 0
+    counts = owners["slot_event_id"].value_counts()
+    one_owner = owners.loc[owners["slot_event_id"].map(counts) == 1]
+    one_claim = collided.loc[~collided["slot_event_id"].duplicated(keep=False)]
+    merged = one_claim.astype({"slot_event_id": "int64"}).merge(
+        one_owner.astype({"slot_event_id": "int64"}), on="slot_event_id", how="inner"
+    )
+    live_first = pd.to_datetime(merged["created_at"], utc=True) < pd.to_datetime(
+        merged["owner_created_at"], utc=True
+    )
+    return merged.loc[live_first, cols].reset_index(drop=True), int((~live_first).sum())
+
+
+def write_slot_links(engine: Engine, links: pd.DataFrame) -> int:
+    """Insert the links in one transaction under a `slot_links` run."""
+    if links.empty:
+        return 0
+    from capitalscan.jobs.provenance import git_sha
+
+    with run_job(engine, "slot_links", {"adr": 213, "n": len(links)}) as run:
+        with engine.begin() as conn:
+            result = conn.execute(
+                text(SLOT_LINK_WRITE_SQL),
+                {
+                    "ids": [int(v) for v in links["id"]],
+                    "event_ids": [int(v) for v in links["slot_event_id"]],
+                    "owners": [int(v) for v in links["owner_id"]],
+                    "run_id": run.run_id,
+                    "git_sha": git_sha(),
+                },
+            )
+        run.rows_written = int(result.rowcount or 0)
+    return run.rows_written
 
 
 def relink_adopted_predictions(engine: Engine, since: date | None = None) -> dict[str, int]:
     """Link every adopted prediction whose slot now has exactly one event no
     other row owns. Runs in `nightly` after the pull and before `predict`,
     so a late event goes to the row the reader saw live rather than to a
-    fresh research score. Returns `examined`, `relinked` and the four
-    reasons a row stays unlinked."""
+    fresh research score. A row whose event another prediction already owns
+    is scored through its slot instead (ADR 213). Returns `examined`,
+    `relinked`, the four reasons a row stays unlinked, `slot_linked`, and
+    `owner_first` for collided rows the owner preceded."""
     frame = read_unlinked_adopted(engine, since)
     examined = len(frame)
-    frame, reasons = resolve_unlinked(frame, engine)
+    frame, reasons, collided = resolve_unlinked_with_collisions(frame, engine)
     linked = (
         frame.loc[frame["event_id"].notna(), ["id", "event_id", "prior_event_id"]]
         if examined
         else frame
     )
     relinked = write_relinks(engine, linked)
-    return {"examined": examined, "relinked": relinked, **reasons}
+    # ADR 213: a collided row is scored through its slot instead.
+    owners = pd.DataFrame()
+    if not collided.empty:
+        owners = pd.read_sql(
+            text(SLOT_OWNER_SQL),
+            engine,
+            params={"events": [int(v) for v in collided["slot_event_id"]]},  # type: ignore[arg-type]
+        )
+    links, owner_first = plan_slot_links(collided, owners)
+    slot_linked = write_slot_links(engine, links)
+    return {
+        "examined": examined,
+        "relinked": relinked,
+        **reasons,
+        "slot_linked": slot_linked,
+        "owner_first": owner_first,
+    }
 
 
 def pull_live_records(

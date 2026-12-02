@@ -37,6 +37,8 @@ TABLES: tuple[str, ...] = (
     "outcomes",
     # ADR 210: a hand decision about the forward log, which no rerun rebuilds.
     "forward_log_exclusions",
+    # ADR 213: which live rows resolve through their slot, decided once.
+    "forward_log_slot_links",
     "signal_reports",
     "poller_sessions",
     "runs",

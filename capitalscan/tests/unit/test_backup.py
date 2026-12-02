@@ -90,6 +90,7 @@ def test_the_dump_holds_what_no_rerun_rebuilds() -> None:
         "predictions",
         "outcomes",
         "forward_log_exclusions",
+        "forward_log_slot_links",
         "signal_reports",
         "poller_sessions",
         "runs",
