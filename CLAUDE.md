@@ -28,7 +28,8 @@ job and ships it to serving, or **`--ship` sends it now, safe in market
 hours** (since 2026-11-29): a scoped sync that resets no sequence and
 writes `universe` last, and a poller that re-reads its list each tick.
 The site's search can queue one too, behind a server-checked password
-(ADR 212); `wivie` builds it within minutes. →
+(ADR 212); `wivie` builds it within minutes. A requested fund opens a PR
+adding it to both lists instead, and builds after you merge and pull. →
 `OPERATIONS.md`
 
 ---

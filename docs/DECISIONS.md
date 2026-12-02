@@ -270,7 +270,7 @@ with a fifth promotion check and a kill criterion of its own fixed in advance.
 | 209 | `cell_stats` takes its interval from a month x cluster robust variance, inflated by a placebo factor | **Decided 2026-11-18 (owner).** Amends 166, supersedes 098's `k_bar` for `cell_stats`, restates 112 (holds: 0 validate survivors). Migration `d7e3b1a94c52`. No `config_hash` move |
 | 210 | Corrupt forward-log rows are excluded by a separate table, never edited | **Decided 2026-11-24 (owner).** 50 predictions scored or resolved on corrupt prices: EMBJ (split repair divided its history by 4 nine times, returns to 17,892), SNDK (partial vendor adjustment), MNST, APH and CTVA (unadjusted splits in Aug-Sep). `forward_log_exclusions` holds one row per prediction with a reason, `run_id` and `git_sha`; `predictions` and `outcomes` are untouched (ADR 029, ADR 195). Every reader that measures the model filters on it. Ids are named by hand from an audit against current bars, never matched by rule. Migration `a3c9e1f7b204`. No `config_hash` move |
 | 211 | `cofire_count` reaches serving through its own table, and a moved count stops re-shipping events | **Decided 2026-11-29 (owner).** The 2026-11-28 weekly moved `cofire_count` on 5,893,689 events after the MNST, APH and CTVA split repairs; the `modified_at` trigger stamped each and the nightly sync ran past `RuntimeMaxSec=4h` twice. `event_cofire` (~44k rows per generation) carries the count to serving, `finalize_cofire` rebuilds it, the trigger ignores `events.cofire_count`, and `v_screen`, `v_screen_live` and `v_watchlist` join it. Research readers are unchanged. Migration `d5e81c3a7f02`. No `config_hash` move |
-| 212 | The site can request a ticker, behind a server-checked password | **Decided 2026-11-30 (owner).** Search offers "Request this ticker" for an untracked symbol. The password is checked on the server against a scrypt hash in the Pi's `.env.local`; failures are rate-limited per client and globally. The write uses its own role with `SELECT, INSERT` on serving's `ticker_requests` only. `cscan ticker-requests` on `wivie` drains the queue every two minutes under the nightly lock, defers while a job runs, rejects unlisted funds, and runs `add-ticker --ship`. Migration `e9c47a1b3d26`. No `config_hash` move |
+| 212 | The site can request a ticker, behind a server-checked password | **Decided 2026-11-30 (owner).** Search offers "Request this ticker" for an untracked symbol. The password is checked on the server against a scrypt hash in the Pi's `.env.local`; failures are rate-limited per client and globally. The write uses its own role with `SELECT, INSERT` on serving's `ticker_requests` only. `cscan ticker-requests` on `wivie` drains the queue every two minutes under the nightly lock, defers while a job runs, and runs `add-ticker --ship`. **Amended the same day:** an unlisted fund opens a PR adding it to both lists and waits for the owner's merge. Migration `e9c47a1b3d26`. No `config_hash` move |
 
 ---
 
@@ -11412,3 +11412,17 @@ What it does not do. It cannot add a fund: that still needs the two lists
 changed in a PR. It does not bias statistics: a requested name joins
 training only if it passes the same `in_trade` criteria as every other
 ticker, and most requested names, like CRSR, fail the market-cap floor.
+
+**Amended 2026-11-30 (owner): a requested fund becomes a PR.** Point 6's
+rejection of an unlisted fund is replaced when the worker can reach
+GitHub. `jobs/fund_lists.py` adds the symbol to `ETF_TICKERS`,
+`SEC_NON_FILER_TICKERS` and the test that pins the second, in a throwaway
+worktree off `origin/main` (never the checkout the jobs run from), pushes
+`fund/<symbol>` and opens a PR. The request stays `pending` with the PR's
+link in `detail`, which the popup shows. The worker follows the PR each
+tick: open, it waits; merged, it waits for `wivie` to run the merged code
+and then builds with `--etf`; closed unmerged, the request is `rejected`.
+A fund waiting on a PR does not use a build slot. Opening the PR is the
+only thing automated: **the owner's merge is still the decision ADR 147
+and 154 require**, and nothing pulls `wivie` after it. A failure to open
+the PR fails the request rather than retrying every tick.

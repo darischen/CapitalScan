@@ -4676,7 +4676,7 @@ def ticker_requests_cmd(
     job runs stays pending until that job ends.
     """
     from capitalscan.core import training
-    from capitalscan.jobs import db_io
+    from capitalscan.jobs import db_io, fund_lists
     from capitalscan.jobs import sync as sync_mod
     from capitalscan.jobs import ticker_requests as tr
     from capitalscan.jobs.fetch import yahoo
@@ -4696,6 +4696,7 @@ def ticker_requests_cmd(
         jobs_running=lambda: list(_jobs_running(research)),
         quote_type=quote_type,
         etf_tickers=frozenset(training.ETF_TICKERS),
+        proposer=fund_lists.GitHubProposer(Path(__file__).resolve().parents[2]),
         limit=limit,
     )
     for o in outcomes:
