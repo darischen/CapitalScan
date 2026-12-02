@@ -2336,6 +2336,19 @@ The workstation copy got the same deletes without a saved copy, since
 `\copy <table> FROM PROGRAM 'gunzip -c <file>' WITH CSV HEADER`, parents
 (`tickers`) first.
 
+**BKH retired for HZN (2026-12-02)**, same procedure. Black Hills merged
+with NorthWestern and renamed itself Bright Horizon Energy (CIK 1130464
+unchanged); it trades as HZN from 2026-11-24 and Yahoo moved the whole
+history there. The premarket's only symptom was a "possibly delisted" line
+per fetch step for BKH, six sessions before `stale_tickers` would have
+named it. `cscan add-ticker HZN --ship` first (5,855 bars, 2,303 events, 7
+predictions), then on each store: events not referenced by a prediction,
+signal report, order intent, live quote or slot link deleted (18,222 on
+research, 9,094 on serving; 35 kept on each), all `universe` rows deleted
+(133 and 199), `is_active = false`, `delisted_on = 2026-11-23`. BKH was in
+trade in none of its quarters, and HZN is in none either. Saved rows:
+`~/backups/renames-2026-12-02/` on `wivie` and the Pi.
+
 ## When the nightly reports a stale ticker (since 2026-11-18)
 
 **`stale_tickers:` lines in the nightly log, or a `runs` row with `job =
