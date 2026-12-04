@@ -386,9 +386,14 @@ def load_signal_events(
 
     `entry_kind = 'next_open'` and `is_cluster_head`, imported from
     `research.cell_stats` rather than restated. Since ADR 209 `cell_stats`
-    counts every fire and this layer still keeps cluster heads only
-    (`GRID_CLUSTER_HEADS_ONLY`); moving the arms to every fire is a BACKLOG
-    follow-up, not an accident to fix here.
+    counts every fire, and this layer keeps cluster heads only
+    (`GRID_CLUSTER_HEADS_ONLY`) by decision (ADR 209, amended 2026-12-03).
+    A cell measures a hit rate, where a later fire is one more observation.
+    An arm trades: a later fire in a cluster lands while the head's position
+    is usually still open, so every fire would pyramid into the same ticker
+    and the arm would test a different trading rule. The arms carry no
+    `n_eff` or interval to move to `core.variance`; their test is the
+    randomization null.
     """
     sql = [
         "SELECT ticker, signal_date, signal_type, side, era, k_full, cofire_count",
