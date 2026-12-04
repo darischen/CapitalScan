@@ -645,17 +645,87 @@ class TestReviewMinors:
         assert (rows.loc[rows["era"] == "2015-2019", "se_inflation"] == 1.1).all()
 
 
-class TestRunCellStatsGuards:
-    def test_holdout_is_refused_before_anything_loads(self, monkeypatch):
-        """ADR 209's placebo factor covers train and validate only, and the
-        one-shot holdout run (ADR 033) needs its own factor design."""
+def _holdout_panel() -> pd.DataFrame:
+    days = pd.bdate_range("2022-01-03", "2025-12-31")
+    days = days[days != pd.Timestamp("2024-01-01")]  # a holiday, as in real bars
+    return pd.DataFrame({"ts": days, "ticker": "AAA", "adj_close": 100.0})
 
+
+class TestRunCellStatsGuards:
+    @staticmethod
+    def _fail_on_load(monkeypatch):
         def fail(*a, **k):
             raise AssertionError("loaded events for a holdout run")
 
         monkeypatch.setattr(cell_stats, "load_grid_events", fail)
-        with pytest.raises(ValueError, match="placebo factor"):
+
+    def test_holdout_without_the_spend_flag_is_refused_before_anything_loads(self, monkeypatch):
+        """ADR 033 and 214: the one holdout run is deliberate, never a default."""
+        self._fail_on_load(monkeypatch)
+        with pytest.raises(ValueError, match="spend_holdout"):
             cell_stats.run_cell_stats(None, "h", "holdout")
+
+    def test_holdout_measure_only_is_refused(self, monkeypatch):
+        """A `--no-write` holdout run would show the result and record nothing."""
+        self._fail_on_load(monkeypatch)
+        with pytest.raises(ValueError, match="written"):
+            cell_stats.run_cell_stats(None, "h", "holdout", spend_holdout=True, write=False)
+
+    def test_a_second_holdout_run_is_refused(self, monkeypatch):
+        self._fail_on_load(monkeypatch)
+        monkeypatch.setattr(cell_stats, "holdout_already_spent", lambda engine, h: True)
+        with pytest.raises(ValueError, match="already"):
+            cell_stats.run_cell_stats(None, "h", "holdout", spend_holdout=True)
+
+    def test_holdout_placebo_runs_inside_holdout_floored_at_validate(self, monkeypatch):
+        """ADR 214: the window starts after `validate_end`, the factor never
+        falls below validate's, and no era rows are written."""
+        from capitalscan.research import baselines as baselines_mod
+        from capitalscan.research import placebo
+
+        dates = pd.date_range("2024-02-01", periods=40, freq="7D")
+        events = _events(40, signal_date=dates, split_key="holdout", era="2024+")
+        seen: dict = {}
+
+        def fake_inflation(panel, ev, sp, vp, horizon, scopes):
+            seen["vp"] = vp
+            seen["scopes"] = sorted(scopes)
+            return {scope: vp.inflation_floor for scope in scopes}
+
+        monkeypatch.setattr(cell_stats, "holdout_already_spent", lambda engine, h: False)
+        monkeypatch.setattr(cell_stats, "load_grid_events", lambda *a, **k: events)
+        monkeypatch.setattr(baselines_mod, "load_adj_close_panel", lambda *a, **k: _holdout_panel())
+        monkeypatch.setattr(cell_stats, "build_baselines", lambda *a, **k: None)
+        monkeypatch.setattr(cell_stats, "write_cell_stats", lambda engine, rows: len(rows))
+        monkeypatch.setattr(placebo, "measure_inflation", fake_inflation)
+        rows, report = cell_stats.run_cell_stats(None, "h", "holdout", spend_holdout=True)
+
+        vp = seen["vp"]
+        assert vp.placebo_window[0] == "2024-01-02"
+        assert vp.placebo_window[1] == "2025-12-24"
+        assert vp.inflation_floor == VarianceParams().holdout_inflation_floor
+        assert seen["scopes"] == ["pooled"]
+        assert rows["era"].isna().all()
+        assert (rows["split_key"] == "holdout").all()
+        assert report.n_rows_era == 0
+
+
+class TestHoldoutVariance:
+    def test_window_closes_its_last_forward_window(self):
+        vp = cell_stats.holdout_variance(
+            VarianceParams(), Config().splits, _holdout_panel()["ts"], 5
+        )
+        assert vp.placebo_window == ("2024-01-02", "2025-12-24")
+        assert vp.inflation_floor == VarianceParams().holdout_inflation_floor
+
+    def test_floor_is_validates_measured_factor(self):
+        """Pinned before holdout is read: validate's pooled factor, 2026-11-18."""
+        assert VarianceParams().holdout_inflation_floor == 1.1811
+
+    def test_too_few_holdout_bars_raise(self):
+        ts = pd.Series(pd.bdate_range("2023-12-01", "2024-01-05"))
+        with pytest.raises(ValueError, match="holdout"):
+            cell_stats.holdout_variance(VarianceParams(), Config().splits, ts, 5)
 
     def test_null_clusters_drop_before_the_placebo(self, monkeypatch, caplog):
         """The placebo and the cells see one population, and the drop logs
@@ -709,7 +779,8 @@ class TestEventPopulation:
         assert "AND is_cluster_head" in sqls[1]
 
     def test_benchmarks_keep_heads(self, monkeypatch):
-        """`benchmarks` keeps ADR 102's head filter (a BACKLOG follow-up)."""
+        """`benchmarks` keeps ADR 102's head filter by decision (ADR 209,
+        amended 2026-12-03): the arms trade, and every fire would pyramid."""
         from capitalscan.core.types import Side
         from capitalscan.research import benchmarks
 
@@ -726,6 +797,15 @@ class TestPanelBounds:
         )
         assert start == "2010-01-04"
         assert end == "2024-01-31"
+
+    def test_holdout_panel_is_uncapped(self):
+        """The holdout end is open, so its panel runs past `validate_end`."""
+        dates = pd.to_datetime(["2024-03-01", "2025-06-01", "2026-10-01"])
+        start, end = cell_stats.panel_bounds(
+            _events(3, signal_date=dates), Config(), VarianceParams(), 5, split_key="holdout"
+        )
+        assert start == "2022-01-01"
+        assert end == "2027-12-31"
 
     def test_train_panel_reaches_the_placebo_end(self):
         dates = pd.to_datetime(["2011-03-01", "2015-06-01", "2021-11-01"])

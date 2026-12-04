@@ -267,11 +267,12 @@ with a fifth promotion check and a kill criterion of its own fixed in advance.
 | 206 | The irreplaceable tables are copied daily to a folder on the Pi | **Decided 2026-11-04 (owner).** Supersedes ADR 083's tiers, whose GitHub Release half would publish a 30 GB database on a public repo and whose serving half named Neon. `cscan backup` runs on `wivie` at 16:30 PT: a `pg_dump` of `predictions`, `outcomes`, `signal_reports`, `poller_sessions`, `runs`, `positions` and `order_intents`, plus every hourly bar, copied to `~/backups/capitalscan` on the Pi through a key whose forced command reaches that folder only. A week of dailies, four weeks of Sundays. Nothing else reads the folder |
 | 207 | A company keeps one symbol, and the new one carries the history | **Decided 2026-11-04 (owner).** A symbol change reached the store as two companies: EQR and VMRK held identical bars back to 2010, and SKYD held 23 bars beside PSKY's twenty years. The new symbol carries the full history; the old one goes inactive, delisted at its last bar, and loses its events, universe rows and paths, except events the forward log or the poller's records reference. Its bars and indicators stay. Applied the same day to both pairs |
 | 208 | Funds and indexes are scored, always cosmetic, and still never train | **Decided 2026-11-04 (owner).** Amends ADR 147's serving clause only. `build_serving_frame` keeps `ETF_TICKERS` rows (`core.training.partition_for_serving`); `build_rows` writes `cosmetic = true` for every fund, in trade or not. Sector encodes all-zero. Training is unchanged, and a blank-sector equity is still dropped. No migration, no `config_hash` move |
-| 209 | `cell_stats` takes its interval from a month x cluster robust variance, inflated by a placebo factor | **Decided 2026-11-18 (owner).** Amends 166, supersedes 098's `k_bar` for `cell_stats`, restates 112 (holds: 0 validate survivors). Migration `d7e3b1a94c52`. No `config_hash` move |
+| 209 | `cell_stats` takes its interval from a month x cluster robust variance, inflated by a placebo factor | **Decided 2026-11-18 (owner).** Amends 166, supersedes 098's `k_bar` for `cell_stats`, restates 112 (holds: 0 validate survivors). Migration `d7e3b1a94c52`. No `config_hash` move. **Amended 2026-12-03:** `benchmarks` keeps cluster heads permanently (an arm trades; every fire would pyramid) |
 | 210 | Corrupt forward-log rows are excluded by a separate table, never edited | **Decided 2026-11-24 (owner).** 50 predictions scored or resolved on corrupt prices: EMBJ (split repair divided its history by 4 nine times, returns to 17,892), SNDK (partial vendor adjustment), MNST, APH and CTVA (unadjusted splits in Aug-Sep). `forward_log_exclusions` holds one row per prediction with a reason, `run_id` and `git_sha`; `predictions` and `outcomes` are untouched (ADR 029, ADR 195). Every reader that measures the model filters on it. Ids are named by hand from an audit against current bars, never matched by rule. Migration `a3c9e1f7b204`. No `config_hash` move |
 | 211 | `cofire_count` reaches serving through its own table, and a moved count stops re-shipping events | **Decided 2026-11-29 (owner).** The 2026-11-28 weekly moved `cofire_count` on 5,893,689 events after the MNST, APH and CTVA split repairs; the `modified_at` trigger stamped each and the nightly sync ran past `RuntimeMaxSec=4h` twice. `event_cofire` (~44k rows per generation) carries the count to serving, `finalize_cofire` rebuilds it, the trigger ignores `events.cofire_count`, and `v_screen`, `v_screen_live` and `v_watchlist` join it. Research readers are unchanged. Migration `d5e81c3a7f02`. No `config_hash` move |
 | 212 | The site can request a ticker, behind a server-checked password | **Decided 2026-11-30 (owner).** Search offers "Request this ticker" for an untracked symbol. The password is checked on the server against a scrypt hash in the Pi's `.env.local`; failures are rate-limited per client and globally. The write uses its own role with `SELECT, INSERT` on serving's `ticker_requests` only. `cscan ticker-requests` on `wivie` drains the queue every two minutes under the nightly lock, defers while a job runs, and runs `add-ticker --ship`. **Amended the same day:** an unlisted fund opens a PR adding it to both lists and waits for the owner's merge. Migration `e9c47a1b3d26`. No `config_hash` move |
 | 213 | A live prediction whose event another prediction owns is scored through its slot | **Decided 2026-12-02 (owner).** Leaves ADR 195 and 210 standing. A live row adopted with no event, whose event research wrote and scored later, cannot link (one event, one prediction) and was never scored: 489 on 2026-11-29. `forward_log_slot_links` records the live row, the event its slot names, and the later prediction on that event; `outcomes` resolves the live row through it; readers that measure the model skip the later row (`NOT_SUPERSEDED`), because the first score is the record. Migration `b5d2f8e41a97`. No `config_hash` move |
+| 214 | The holdout placebo runs inside the holdout, floored at validate's factor | **Decided 2026-12-03 (owner).** Lifts the holdout refusal ADR 209 left in `run_cell_stats`. The one holdout run measures its own placebo on holdout bars, from the first bar after `validate_end` to the last whose forward window closes, and takes max(that factor, 1.1811), validate's pooled factor pinned as `VarianceParams.holdout_inflation_floor` before any holdout bar entered a placebo. The run needs `--spend-holdout`, always writes, refuses when `cell_stats` holds holdout rows for the hash, and reports pooled rows only. No migration. No `config_hash` move |
 
 ---
 
@@ -11203,7 +11204,15 @@ group sums and an intersection, which a reader can rebuild.
 
 1. **Every fire counts.** `cell_stats` drops the `is_cluster_head` filter
    (ADR 166's condition for retiring it is met). `benchmarks` keeps it for
-   now (BACKLOG).
+   now (BACKLOG). **Amended 2026-12-03 (owner): `benchmarks` keeps it
+   permanently.** A cell measures a hit rate, where a later fire is one
+   more observation. An arm trades: a cluster chains fires on one
+   (ticker, side) within `max_hold_days` of each other, so a later fire
+   usually lands while the head's position is open, and taking every fire
+   would pyramid into a ticker the arm already holds. That is a different
+   trading rule, not a better estimate. The arms carry no `n_eff` or
+   interval to move to `core.variance`: their test is the 200-replication
+   randomization null (ADR 061).
 2. **The variance of `p_hit` is Cameron-Gelbach-Miller two-way**, clustered
    by calendar month and by `cluster_id`, minus the intersection, falling
    back to the larger one-way term when the sum is not positive
@@ -11487,3 +11496,65 @@ already resolved is never linked. Research's superseded row stays in
 by. The recent realised rate joins `events` on `p.event_id` for the side, so
 a live row whose serving event was swept drops out of that panel as it did
 before; the reliability table, which needs no side, counts it.
+
+## 214. The holdout placebo runs inside the holdout, floored at validate's factor
+
+Status: Decided 2026-12-03 (owner), choosing "own placebo, validate floor"
+from three options. No migration. No `config_hash` move. Leaves ADR 033,
+ADR 103 and ADR 209 standing.
+
+The problem. ADR 209 inflates each scope's variance by a factor a placebo
+measures on the bars the cells read. Its window, `placebo_window`, ends
+2023-12-15, and `panel_bounds` caps the panel one month past
+`validate_end`, so a holdout run would carry a factor measured on another
+split, or none. `run_cell_stats` refused `split_key = 'holdout'` until a
+design existed. The factor moves with the period: on 2026-11-18 validate
+measured 1.1811 pooled and train 1.0000 (eras 1.0618, 1.0000, 1.0720), so
+carrying one split's factor to another is a guess.
+
+The options put to the owner:
+
+| | holdout factor | reads holdout bars in the placebo | can narrow below validate |
+|---|---|---|---|
+| A. own placebo, validate floor | max(holdout placebo, 1.1811) | yes, in the one run | no |
+| B. own placebo only | max(holdout placebo, 1.0) | yes, in the one run | yes |
+| C. carry validate forward | 1.1811 | no | no |
+
+Decision: A.
+
+1. **The window moves inside the holdout.** It runs from the first bar
+   after `validate_end` to the last bar whose `horizon`-day forward window
+   closes on bars the panel holds (`cell_stats.holdout_variance`). The
+   end is data-dependent because the holdout end is open (ADR 033); the
+   run logs the window it used.
+2. **The floor is validate's pooled factor, 1.1811**, measured on
+   `wivie` 2026-11-18 for `f183b0f5209a4677` and pinned as
+   `VarianceParams.holdout_inflation_floor` on 2026-12-03, before any
+   holdout bar entered a placebo. `inflation_factor` already floors, so
+   the factor is max(measured, 1.1811), and the fallback for a scope with
+   no usable draws is 1.1811.
+3. **Pooled rows only.** The holdout's one era, 2024+, is the split
+   itself, which `compute_grid` refuses as an era row (ADR 103).
+4. **Once per generation, on purpose.** `run_cell_stats` takes the
+   holdout only with `spend_holdout=True` (`cscan stats cells --split-key
+   holdout --spend-holdout`), refuses `write=False` because the result is
+   published whatever it says, and refuses when `cell_stats` already holds
+   a holdout row for the `config_hash`.
+
+Why reading holdout bars is not a peek. The placebo shifts each cell's
+fires to random dates and scores them against their ticker-year baseline,
+so its expectation is zero by construction: it measures how far the
+month x cluster variance understates the noise, never the signal's edge.
+It runs inside the one evaluation, so no one sees the factor before the
+result. The baselines read holdout bars in the same run already.
+
+Why the floor. A milder holdout would otherwise narrow the interval below
+what validate's calibration supports, on one evaluation that cannot be
+repeated. The floor is fixed before the data, so it cannot be chosen to
+suit the result. It only widens, so the cost is power, never a false
+positive.
+
+What it does not do. It does not run the holdout. That stays the last act
+of the project (`BUILD.md`, kill criteria), and the floor holds only for
+the generation it was measured on: a new `config_hash` needs its own
+validate factor before its holdout runs.

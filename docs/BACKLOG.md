@@ -2298,7 +2298,15 @@ measured anywhere here — rests on a 10+ fire bucket that **does not exist**
 in the measured population, where clusters cap at 6. It was computed on a
 population mixing entry kinds. Re-run through `research/returns.py`.
 
-### `benchmarks` still filters cluster heads (2026-11-18)
+### ~~`benchmarks` still filters cluster heads~~ KEPT BY DECISION 2026-12-03 (ADR 209 amended)
+
+Checked 2026-12-03: `research/benchmarks.py` computes no `n_eff`, `k_bar`
+or interval, so nothing there comes from ADR 098. The arms are a capital
+simulation tested against the randomization null. Taking every fire would
+open a second position on a ticker whose head position is still open, a
+pyramiding rule rather than a better estimate. The owner chose to keep
+heads and record why. Original entry:
+
 
 ADR 209 moved `cell_stats` to every fire with a robust variance.
 `research/benchmarks.py` still reads `GRID_CLUSTER_HEADS_ONLY` and keeps
@@ -2307,7 +2315,15 @@ population from the cells beside them, and their intervals still come from
 ADR 098. Move them to `core.variance` and every fire, or record why the
 arms keep heads. Moves no `config_hash`.
 
-### Holdout evaluation needs a placebo factor design (2026-11-18)
+### ~~Holdout evaluation needs a placebo factor design~~ DECIDED AND BUILT 2026-12-03 (ADR 214)
+
+The holdout run measures its placebo inside the holdout and floors the
+factor at validate's 1.1811, pinned before any holdout bar was read.
+`cscan stats cells --split-key holdout --spend-holdout` runs it once per
+generation; it always writes and refuses a rerun. **Run 2026-12-04 on
+`wivie` (owner): 0 of 64 survive, factor at the 1.1811 floor.** RESULTS
+2026-12-04. Original entry:
+
 
 ADR 209 inflates each scope's variance by a factor a placebo measures on
 the same bars the cells read. That design covers train and validate only.

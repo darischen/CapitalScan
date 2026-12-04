@@ -181,3 +181,16 @@ def test_scope_with_no_events_floors() -> None:
     scopes = {**_pooled(events), "empty": events["era"] == "none"}
     out = placebo.measure_inflation(panel, events, SP, vp, H, scopes)
     assert out["empty"] == vp.inflation_floor
+
+
+def test_holdout_floor_holds_an_iid_factor_at_validates() -> None:
+    """ADR 214: the holdout run's factor is max(measured, validate's).
+
+    An iid panel measures near one, so the floor decides the factor.
+    """
+    vp = _vp()
+    panel = _panel(60, "2011-06-01", "2018-06-29", seed=2)
+    events = _iid_events(panel, 1500, seed=3, vp=vp)
+    floored = dataclasses.replace(vp, inflation_floor=vp.holdout_inflation_floor)
+    out = placebo.measure_inflation(panel, events, SP, floored, H, _pooled(events))
+    assert out["pooled"] == vp.holdout_inflation_floor
