@@ -2320,8 +2320,9 @@ arms keep heads. Moves no `config_hash`.
 The holdout run measures its placebo inside the holdout and floors the
 factor at validate's 1.1811, pinned before any holdout bar was read.
 `cscan stats cells --split-key holdout --spend-holdout` runs it once per
-generation; it always writes and refuses a rerun. The holdout itself is
-not run: that stays the project's last step. Original entry:
+generation; it always writes and refuses a rerun. **Run 2026-12-04 on
+`wivie` (owner): 0 of 64 survive, factor at the 1.1811 floor.** RESULTS
+2026-12-04. Original entry:
 
 
 ADR 209 inflates each scope's variance by a factor a placebo measures on
