@@ -2423,10 +2423,21 @@ morning, 4.6 GB in 19 days after PR #170. The table's update counters are
 cumulative since the September restore, so they do not say which writer
 did it. `wivie`, 11:52 to 12:04 PT on a Monday with no job running: 27 GB
 to 22 GB, `events` 8m03s, `bars` 33 s, `path` 68 s, `indicators` 41 s,
-then a database-wide `VACUUM (ANALYZE)`. The Pi run is a one-shot systemd
-timer, `capscan-vacfull-20261208`, at 01:00 PT the next night, outside
-the session and before the 05:30 premarket; `journalctl -u
-capscan-vacfull-20261208` holds its sizes.
+then a database-wide `VACUUM (ANALYZE)`.
+
+The Pi ran right after that day's nightly, not overnight. The Pi cannot
+read `wivie`'s `runs` and `wivie`'s key cannot log in to the Pi, so a
+watcher on the workstation, which reaches both, polled `systemctl
+is-active capitalscan-nightly.service` on `wivie` once a minute. When it
+went from active to inactive (13:52:41 PT, sync `ok` in 4m32s) the watcher
+started a transient `systemd-run` unit on the Pi. It started the service
+before stopping that unit's 01:00 fallback timer, because a transient
+service with no timer and no job can be unloaded. 13:52:44 to 15:15:21
+PT, 82m37s: `events` 8238 MB to 7599 MB in 56 min, `indicators` 1922 MB to
+1872 MB, `bars` 1223 MB to 1197 MB, about 0.7 GB in all, and the database
+still reads 11 GB. The site answered 200 in 0.7 s afterwards. The Pi
+grew 0.7 GB of dead space in the 19 days since the first run, against
+4.6 GB on `wivie`.
 
 **Docker Desktop's disk file does not shrink on its own.** On the
 workstation, `docker_data.vhdx` is not sparse, so the space freed inside
