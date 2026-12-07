@@ -1559,6 +1559,21 @@ never by "what research lacks":
 The 19 research-written `touch` events above sit in slots no recent write
 touched, so the prune leaves them until their slot is rewritten.
 
+**The prune missed every slot research emptied (found 2026-12-06, fixed by
+ADR 215).** A slot-by-slot comparison after the 2026-12-05 weekly found
+36,621 live-generation events on serving that research does not hold,
+in 36,300 slots research holds nothing in and 317 it holds another type in. Most are the split-corrupted
+histories the 2026-12-02 rebuilds of APH, MNST, RUSHA, RUSHB, CTVA and
+SOXX deleted on research, about 6,700 per ticker. The prune found slots by
+`modified_at`, and an emptied slot has no row left to stamp. Research now
+records every delete in `events_deleted`, and the prune reads it.
+**Remaining:** migrate both stores, then run
+`scripts/one_shots/adr215_seed_emptied_slots.sh` (dry run, then `--write`)
+for the rows deleted before the trigger existed. The next sync prunes
+them. Verify by re-running the dry run: what it still reports should be rows the
+prune's guards keep (referenced by `predictions` and the other
+`EVENT_REFERENCING_TABLES`).
+
 **`/` waits on 3.75 KB of server-components payload per screener row, not on
 its queries (measured 2026-11-02).** The queries take ~60 ms. Rendering
 costs ~4.3 ms a row on the Pi (loopback: 10 rows 0.14-0.16 s, 40 rows
