@@ -1567,12 +1567,12 @@ histories the 2026-12-02 rebuilds of APH, MNST, RUSHA, RUSHB, CTVA and
 SOXX deleted on research, about 6,700 per ticker. The prune found slots by
 `modified_at`, and an emptied slot has no row left to stamp. Research now
 records every delete in `events_deleted`, and the prune reads it.
-**Remaining:** migrate both stores, then run
-`scripts/one_shots/adr215_seed_emptied_slots.sh` (dry run, then `--write`)
-for the rows deleted before the trigger existed. The next sync prunes
-them. Verify by re-running the dry run: what it still reports should be rows the
-prune's guards keep (referenced by `predictions` and the other
-`EVENT_REFERENCING_TABLES`).
+**Done 2026-12-07.** Both stores migrated at 01:08 PT;
+`scripts/one_shots/adr215_seed_emptied_slots.sh --write` recorded 36,310
+keys (the 36,621 minus 311 poller rows); the 05:30 PT premarket sync
+pruned 36,283 in 18m42s. The dry run afterwards reports 29, every one a
+`touch` row `quotes_live` references, which the prune keeps by design.
+SOXX's April 2020 `bb_lower_touch` rows on serving: 0.
 
 **`/` waits on 3.75 KB of server-components payload per screener row, not on
 its queries (measured 2026-11-02).** The queries take ~60 ms. Rendering
