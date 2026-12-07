@@ -22,7 +22,9 @@ reader does not have to re-derive them.
 interval comes from a two-way cluster-robust variance (calendar month x
 `cluster_id`) on the hit flags, widened by a placebo-measured inflation
 factor per scope. `n_eff` is derived from that variance, `p (1 - p) / V`.
-`benchmarks` keeps the head filter through `GRID_CLUSTER_HEADS_ONLY`.
+`benchmarks` keeps the head filter through `GRID_CLUSTER_HEADS_ONLY`, by
+decision (ADR 209, amended 2026-12-03): its arms trade, and every fire
+would pyramid.
 
 **`p_hit` and the baseline are the same quantity.** Both are
 `P(signed return over the horizon >= target)`, measured on the event's own
@@ -34,6 +36,7 @@ when the two terms measure the same event.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 from dataclasses import dataclass
@@ -59,6 +62,7 @@ from capitalscan.core.config import (
     BaselineParams,
     Config,
     ReportingParams,
+    SplitParams,
     StatsParams,
     VarianceParams,
 )
@@ -81,8 +85,12 @@ logger = logging.getLogger(__name__)
 
 # ADR 102's measured population. See the module docstring.
 GRID_ENTRY_KIND = "next_open"
-# `benchmarks` still measures cluster heads only (a BACKLOG follow-up).
+# `benchmarks` measures cluster heads only, by decision (ADR 209, amended
+# 2026-12-03): an arm trades its entries, and every fire would pyramid into
+# a ticker the arm already holds.
 GRID_CLUSTER_HEADS_ONLY = True
+# The split `run_cell_stats` refuses unless spent deliberately (ADR 214).
+HOLDOUT = "holdout"
 # ADR 209: `cell_stats` counts every fire. The month x cluster variance
 # carries the dependence the head filter used to approximate, so the filter
 # would only discard observations.
@@ -896,6 +904,8 @@ def panel_bounds(
     cfg: Config,
     vp: VarianceParams,
     horizon: int,
+    *,
+    split_key: str = "train",
 ) -> tuple[str, str]:
     """`(start, end)` of the adj-close panel `run_cell_stats` loads once.
 
@@ -906,16 +916,61 @@ def panel_bounds(
     Those January 2024 bars are loaded only so the forward windows of
     December 2023 fires and placebo days can close; no holdout event is
     loaded, and nothing measures a holdout outcome from them.
+
+    The holdout run (ADR 214) is the exception: its end is open, so the
+    panel runs to whatever bars exist, and its placebo window lies inside
+    the baselines' span, so `vp.placebo_window` plays no part.
     """
     years = pd.to_datetime(events["signal_date"]).dt.year
-    start = min(pd.Timestamp(f"{int(years.min()) - 2}-01-01"), pd.Timestamp(vp.placebo_window[0]))
+    first = pd.Timestamp(f"{int(years.min()) - 2}-01-01")
+    last = pd.Timestamp(f"{int(years.max()) + 1}-12-31")
+    if split_key == HOLDOUT:
+        return first.strftime("%Y-%m-%d"), last.strftime("%Y-%m-%d")
+    start = min(first, pd.Timestamp(vp.placebo_window[0]))
     placebo_end = (
         pd.Timestamp(vp.placebo_window[1]) + pd.offsets.BDay(horizon) + pd.offsets.MonthEnd(0)
     )
-    end = max(pd.Timestamp(f"{int(years.max()) + 1}-12-31"), placebo_end)
+    end = max(last, placebo_end)
     cap = pd.Timestamp(cfg.splits.validate_end) + pd.offsets.MonthEnd(1)
     end = min(end, cap)
     return start.strftime("%Y-%m-%d"), end.strftime("%Y-%m-%d")
+
+
+def holdout_variance(
+    vp: VarianceParams, splits: SplitParams, ts: pd.Series, horizon: int
+) -> VarianceParams:
+    """ADR 214: `vp` with the placebo moved inside the holdout.
+
+    The window runs from the first bar after `validate_end` to the last bar
+    whose `horizon`-day forward window closes on bars the panel holds, and
+    the factor's floor becomes validate's pinned factor, so the holdout
+    interval is never narrower than validate's calibration would make it.
+    """
+    dates = pd.DatetimeIndex(pd.to_datetime(ts).unique()).sort_values()
+    after = dates[dates > pd.Timestamp(splits.validate_end)]
+    if len(after) <= horizon + vp.placebo_min_shift_days:
+        raise ValueError(
+            f"holdout placebo needs more than {horizon + vp.placebo_min_shift_days} bars "
+            f"after {splits.validate_end}; the panel holds {len(after)}"
+        )
+    window = (after[0].strftime("%Y-%m-%d"), after[-(horizon + 1)].strftime("%Y-%m-%d"))
+    return dataclasses.replace(
+        vp, placebo_window=window, inflation_floor=vp.holdout_inflation_floor
+    )
+
+
+def holdout_already_spent(engine: Engine, config_hash: str) -> bool:
+    """Whether `cell_stats` already holds a holdout row for this generation."""
+    with engine.connect() as conn:
+        return bool(
+            conn.execute(
+                text(
+                    "SELECT EXISTS (SELECT 1 FROM cell_stats "
+                    "WHERE config_hash = :h AND split_key = :s)"
+                ),
+                {"h": config_hash, "s": HOLDOUT},
+            ).scalar()
+        )
 
 
 def build_baselines(
@@ -970,6 +1025,7 @@ def run_cell_stats(
     git_sha: str = "",
     eras: tuple[str, ...] | None = None,
     write: bool = True,
+    spend_holdout: bool = False,
 ) -> tuple[pd.DataFrame, CellStatsRunReport]:
     """Measure the headline grid for one config and write it.
 
@@ -979,16 +1035,34 @@ def run_cell_stats(
     ADR 209: every fire enters, and each scope (the split pooled, each
     reported era) gets its own placebo inflation factor, measured once per
     run from the same adj-close panel the baselines read.
+
+    Holdout (ADR 033, ADR 214) runs once per generation and only with
+    `spend_holdout=True`. It writes, because its result is published
+    whatever it says; it refuses when `cell_stats` already holds holdout
+    rows for `config_hash`; it reports pooled rows only, since its one era
+    is the split itself (ADR 103); and its placebo runs inside the holdout,
+    floored at validate's factor (`holdout_variance`).
     """
     from capitalscan.research.baselines import load_adj_close_panel
     from capitalscan.research.placebo import POOLED, measure_inflation
 
-    if split_key == "holdout":
-        raise ValueError(
-            "run_cell_stats refuses split_key 'holdout': ADR 209's placebo factor is "
-            "designed for train and validate only, and the holdout evaluation needs its "
-            "own factor design (BACKLOG, 'Holdout evaluation needs a placebo factor design')"
-        )
+    is_holdout = split_key == HOLDOUT
+    if is_holdout:
+        if not spend_holdout:
+            raise ValueError(
+                "run_cell_stats refuses split_key 'holdout' without spend_holdout=True: "
+                "holdout is evaluated exactly once, at the end (ADR 033, ADR 214)"
+            )
+        if not write:
+            raise ValueError(
+                "the holdout evaluation must be written: it is published whatever it "
+                "says, and a measure-only run would spend it with no record (ADR 033)"
+            )
+        if holdout_already_spent(engine, config_hash):
+            raise ValueError(
+                f"cell_stats already holds holdout rows for {config_hash}: the holdout "
+                "was spent once and is not re-run (ADR 033)"
+            )
     cfg = cfg or Config()
     bp = bp or BaselineParams()
     vp = vp or VarianceParams()
@@ -1006,12 +1080,21 @@ def run_cell_stats(
     # Default to every era except the holdout one (ADR 103), derived rather
     # than listed at the call site. `compute_grid` refuses the holdout era
     # regardless, so an explicit caller cannot route around this.
-    eras = reported_eras(cfg.stats, cfg.splits) if eras is None else eras
+    # Holdout's only era is the split itself, which `compute_grid` refuses.
+    if eras is None:
+        eras = () if is_holdout else reported_eras(cfg.stats, cfg.splits)
 
     tickers = sorted(selected["ticker"].dropna().unique().tolist())
-    start, end = panel_bounds(selected, cfg, vp, bp.horizon_days)
+    start, end = panel_bounds(selected, cfg, vp, bp.horizon_days, split_key=split_key)
     panel = load_adj_close_panel(engine, tickers=tickers, start=start, end=end)
     baselines = build_baselines(None, selected, cfg.stats, bp, panel=panel)
+    if is_holdout:
+        vp = holdout_variance(vp, cfg.splits, panel["ts"], bp.horizon_days)
+        logger.info(
+            "holdout placebo window %s to %s, floor %.4f",
+            *vp.placebo_window,
+            vp.inflation_floor,
+        )
 
     # An era with no selected events gets no placebo scope: it would only
     # floor with a warning. Its rows still come from `compute_grid` below,

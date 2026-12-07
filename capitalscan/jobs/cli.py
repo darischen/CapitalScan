@@ -3203,9 +3203,14 @@ def stats_cells_cmd(
         ..., "--config-hash", help="events.config_hash to measure the headline grid against"
     ),
     split_key: str = typer.Option(
-        "train", help="train | validate (holdout is refused until it has a placebo design)"
+        "train", help="train | validate | holdout (holdout needs --spend-holdout)"
     ),
     write: bool = typer.Option(True, help="Write to cell_stats. --no-write measures only"),
+    spend_holdout: bool = typer.Option(
+        False,
+        "--spend-holdout",
+        help="Run the one holdout evaluation (ADR 033, ADR 214). Writes, and refuses a rerun",
+    ),
     placebo_workers: int = typer.Option(
         DEFAULT_VARIANCE.placebo_workers,
         "--placebo-workers",
@@ -3225,7 +3230,12 @@ def stats_cells_cmd(
     widened by a placebo inflation factor measured per scope on each run.
     `rho_era` no longer enters any row.
 
-    Additive and re-runnable. The write upserts on `(cell_id, config_hash)`
+    **Holdout runs once per generation** (ADR 033, ADR 214), only with
+    `--spend-holdout`, always writes, and refuses when `cell_stats` already
+    holds holdout rows for the hash. Its placebo runs inside the holdout and
+    its factor never falls below validate's (`holdout_inflation_floor`).
+
+    Additive and re-runnable for train and validate. The write upserts on `(cell_id, config_hash)`
     — ADR 096's composite key — so a second config adds rows rather than
     replacing the first's, and a rerun refreshes its own rows and nothing
     else.
@@ -3250,6 +3260,7 @@ def stats_cells_cmd(
             run_id=job.run_id,
             git_sha=git_sha(),
             write=write,
+            spend_holdout=spend_holdout,
         )
         job.rows_written = report.n_written
 

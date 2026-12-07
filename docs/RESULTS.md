@@ -9276,3 +9276,49 @@ true sampling error.
 **Reading.** Under an estimator the placebo calibrates, ADR 112's verdict
 holds on validate: zero cells survive correction. The 10-20 drawdown longs
 are the one thread with consistent sign across splits.
+
+## 2026-12-04 — The holdout: no cell beats its baseline
+
+The one holdout evaluation (ADR 033), run under ADR 214 on `wivie` at
+02:16 PT, generation `f183b0f5209a4677`, commit `8175511`, run
+`cell_stats_20261204T101645_8da268d5`, 1m38s. Published as measured.
+
+**Population.** 94,908 holdout `next_open` in-trade events, 84,581 after
+the grid selection (105 null `dd_bucket`, 10,131 deep drawdown per ADR
+101, 91 open forward windows). Bars to 2026-12-03.
+
+**Factor.** The placebo ran inside the holdout and the factor came out
+at the floor, 1.1811: the holdout's own measurement did not exceed
+validate's.
+
+| | holdout |
+|---|---|
+| cell-targets | 64 |
+| suppressed | 3 (`bull_close_below_lower` long 10-20 at 2%, 3%, 5%) |
+| survivors at q < 0.05 | **0** |
+| cells with unadjusted p < 0.05 | **0** |
+| mean edge, unsuppressed long (29) | +1.10 points, 22 positive |
+| mean edge, unsuppressed short (32) | +1.13 points, 26 positive |
+
+**The six train survivors on holdout** (ADR 209). None holds. Edge is
+`p_hit` minus the ticker-year baseline; the interval is on `p_hit`.
+
+| cell | target | n | n_eff | edge | p | q | train q | validate edge |
+|---|---|---|---|---|---|---|---|---|
+| `bb_lower_touch` long 10-20 | 5% | 3,236 | 234 | +0.029 | 0.144 | 0.562 | 0.030 | +0.037 |
+| `bb_lower_touch` long 0-10 | 3% | 6,728 | 233 | +0.017 | 0.272 | 0.562 | 0.034 | −0.039 |
+| `confluence_low` long 10-20 | 2% | 4,157 | 195 | +0.012 | 0.350 | 0.562 | 0.009 | +0.015 |
+| `confluence_low` long 10-20 | 3% | 4,157 | 234 | +0.008 | 0.378 | 0.562 | 0.009 | +0.021 |
+| `stoch_oversold` long 10-20 | 2% | 6,534 | 383 | −0.009 | 0.652 | 0.711 | 0.009 | +0.020 |
+| `stoch_oversold` long 10-20 | 3% | 6,534 | 429 | −0.009 | 0.683 | 0.730 | 0.009 | +0.023 |
+
+**Verdict against the kill criteria (BUILD.md).** Criterion 1 holds on
+holdout as on validate: no cell beats its per-ticker-year baseline after
+FDR correction. The holdout edge is not negative: most cells sit about
+one point above baseline, which is the size of edge `n_eff` near 200-400
+cannot separate from zero. The 10-20 drawdown longs, the one thread with
+the same sign in train and validate, keep a positive sign in four of six
+targets and lose significance in all six. The two-indicator hypothesis
+does not stand as a standalone claim. The engine, the forward log and the
+model's ranking (ADR 174, `RESULTS` 2026-09-27) are what remain, as the
+kill section anticipated.

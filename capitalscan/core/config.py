@@ -648,7 +648,12 @@ class VarianceParams:
     folding them in would move `config_hash` and orphan the live generation.
 
     `placebo_window` ends before the holdout split starts, so the placebo
-    never loads holdout data.
+    never loads holdout data on a train or validate run.
+
+    The one holdout run (ADR 214) replaces the window with the holdout's own
+    bars and floors its factor at `holdout_inflation_floor`: validate's
+    pooled factor as measured on 2026-11-18, pinned here before any holdout
+    bar entered a placebo.
     """
 
     time_block: str = "month"
@@ -657,6 +662,7 @@ class VarianceParams:
     placebo_window: tuple[str, str] = ("2010-01-04", "2023-12-15")
     placebo_seed: int = 20261118
     inflation_floor: float = 1.0
+    holdout_inflation_floor: float = 1.1811
     placebo_workers: int = 8
     # A placebo draw with fewer non-null outcomes than this is skipped.
     placebo_min_outcomes: int = 30
