@@ -203,17 +203,51 @@ def test_the_slot_read_returns_every_type_research_holds_in_the_slot():
     from serving although research keeps it."""
     sql = sync_mod.PRUNE_SLOT_KEYS_SQL
     assert "modified_at >= CAST(:since AS timestamptz)" in sql
-    assert "SELECT e.ticker, e.signal_date, e.side, e.entry_kind, e.signal_type" in sql
-    assert "JOIN touched t" in sql
-    assert sql.count("config_hash = :config_hash") == 2
+    assert "SELECT t.ticker, t.signal_date, t.side, t.entry_kind, e.signal_type" in sql
+    assert "FROM touched t LEFT JOIN events e ON e.config_hash = :config_hash" in sql
+    assert sql.count("config_hash = :config_hash") == 3
+
+
+def test_the_slot_read_finds_slots_research_deleted_from():
+    """ADR 215. A slot research emptied has no row to stamp, so the
+    `modified_at` arm alone never found it: 36,300 serving rows on
+    2026-12-06. `events_deleted` is the record the delete trigger leaves,
+    read on the same line and cutoff as the `modified_at` arm."""
+    sql = sync_mod.PRUNE_SLOT_KEYS_SQL
+    arm = sql[sql.index("UNION") :]
+    assert "FROM events_deleted" in arm
+    assert "deleted_at >= CAST(:since AS timestamptz)" in arm
+    assert "signal_date >= :cutoff" in arm
+    assert "entry_kind IN ('next_open', 'touch')" in arm
+
+
+def test_an_emptied_slot_reaches_the_delete_with_a_null_type(monkeypatch):
+    """The `LEFT JOIN` finds no research row, so the type is NULL. It must
+    reach serving as NULL: `str(None)` would ship the type "None" and keep
+    every row, since no serving row has that type."""
+    emptied = [("SOXX", date(2020, 4, 6), "long", "next_open", None)]
+    out, target = _prune(monkeypatch, _Snapshot(slots=emptied))
+    (sql, params), *_ = target.deletes
+    assert sql == sync_mod.PRUNE_EVENTS_SQL
+    assert params["types"] == [None]
+    assert params["tickers"] == ["SOXX"]
+    assert out["events"] == 1
 
 
 def test_the_events_delete_keeps_what_research_keeps():
     sql = sync_mod.PRUNE_EVENTS_SQL
     assert sql.count("e.config_hash = :config_hash") == 1
-    assert "array_agg(signal_type) AS types" in sql
     assert "GROUP BY ticker, signal_date, side, entry_kind" in sql
     assert "e.signal_type <> ALL (s.types)" in sql
+
+
+def test_an_emptied_slot_compares_against_an_empty_array_not_null():
+    """`x <> ALL (NULL)` is NULL and would keep every row, the bug again.
+    The NULL type is filtered out and the empty aggregate becomes an empty array,
+    against which `<> ALL` is true."""
+    sql = sync_mod.PRUNE_EVENTS_SQL
+    assert "array_agg(signal_type) FILTER (WHERE signal_type IS NOT NULL)" in sql
+    assert "COALESCE(" in sql and "CAST(ARRAY[] AS text[])) AS types" in sql
 
 
 def test_the_events_delete_never_anti_joins_the_key_list():

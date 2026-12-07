@@ -272,6 +272,7 @@ with a fifth promotion check and a kill criterion of its own fixed in advance.
 | 211 | `cofire_count` reaches serving through its own table, and a moved count stops re-shipping events | **Decided 2026-11-29 (owner).** The 2026-11-28 weekly moved `cofire_count` on 5,893,689 events after the MNST, APH and CTVA split repairs; the `modified_at` trigger stamped each and the nightly sync ran past `RuntimeMaxSec=4h` twice. `event_cofire` (~44k rows per generation) carries the count to serving, `finalize_cofire` rebuilds it, the trigger ignores `events.cofire_count`, and `v_screen`, `v_screen_live` and `v_watchlist` join it. Research readers are unchanged. Migration `d5e81c3a7f02`. No `config_hash` move |
 | 212 | The site can request a ticker, behind a server-checked password | **Decided 2026-11-30 (owner).** Search offers "Request this ticker" for an untracked symbol. The password is checked on the server against a scrypt hash in the Pi's `.env.local`; failures are rate-limited per client and globally. The write uses its own role with `SELECT, INSERT` on serving's `ticker_requests` only. `cscan ticker-requests` on `wivie` drains the queue every two minutes under the nightly lock, defers while a job runs, and runs `add-ticker --ship`. **Amended the same day:** an unlisted fund opens a PR adding it to both lists and waits for the owner's merge. Migration `e9c47a1b3d26`. No `config_hash` move |
 | 213 | A live prediction whose event another prediction owns is scored through its slot | **Decided 2026-12-02 (owner).** Leaves ADR 195 and 210 standing. A live row adopted with no event, whose event research wrote and scored later, cannot link (one event, one prediction) and was never scored: 489 on 2026-11-29. `forward_log_slot_links` records the live row, the event its slot names, and the later prediction on that event; `outcomes` resolves the live row through it; readers that measure the model skip the later row (`NOT_SUPERSEDED`), because the first score is the record. Migration `b5d2f8e41a97`. No `config_hash` move |
+| 215 | Research records every event delete, and the sync prunes emptied slots from that record | **Decided 2026-12-06 (owner).** Amends ADR 137's prune paragraph without loosening it. A statement-level `AFTER DELETE` trigger on `events` writes the slot key and type of each deleted live-generation `next_open`/`touch` row to `events_deleted`; `prune_serving` reads it on the same line as `modified_at`, and a slot research holds no type in loses every serving row the existing guards allow. 36,621 serving-only rows on 2026-12-06, in 36,300 emptied slots and 317 changed ones, are recorded once by a reviewed one-shot. Migration `c7e4a2d91b58`. No `config_hash` move |
 
 ---
 
@@ -4438,6 +4439,8 @@ Three fits with 23% headroom, covers every chart range through 1y and most of 2y
 **Upserts, never truncates, never deletes.** A truncate-and-reload leaves the site empty for the duration, and an interrupted one leaves it empty until the next run — a public page showing no signals is indistinguishable from a day when nothing fired. A row ageing past the cutoff stays until someone prunes it deliberately, because the alternative is a bug in the cutoff arithmetic silently emptying the served history.
 
 **Amended 2026-11-18: "never deletes" now reads "never deletes by cutoff or by absence".** `sync.prune_serving` is the deliberate prune this paragraph leaves room for. It deletes only rows research itself deleted, by keys research records: a daily bar or indicator row at a `bar_rejects` reject research holds no row for, and a superseded slot event in the generation being synced (never a referenced or poller row). Nothing ageing past the cutoff and nothing merely absent from research is touched, so the reason above still holds. BACKLOG, "Serving holds rows research does not".
+
+**Amended 2026-12-06 (ADR 215): the events prune also reads research's delete record.** A slot research emptied left no row to key on, so its serving rows stayed: 36,300 slots on 2026-12-06. `events_deleted`, written by a trigger on every delete, is the record. Still keyed on what research recorded, never on absence.
 
 **The table list is written down, not discovered.** It came from `pg_depend` on the serving views, but a table appearing in a view is not consent to publish it: `bar_rejects`, `runs` and `quotes_live` are local diagnostics. Adding a table is a deliberate edit, asserted by test.
 
@@ -11487,3 +11490,40 @@ already resolved is never linked. Research's superseded row stays in
 by. The recent realised rate joins `events` on `p.event_id` for the side, so
 a live row whose serving event was swept drops out of that panel as it did
 before; the reliability table, which needs no side, counts it.
+
+## 215. Research records every event delete, and the sync prunes emptied slots from that record
+
+Status: Decided 2026-12-06 (owner). Migration `c7e4a2d91b58`. No `config_hash` move.
+
+Amends ADR 137's prune paragraph (2026-11-18) and keeps its rule: the sync deletes on serving only by keys research recorded, never by absence.
+
+**The finding.** The ADR 211 check after the 2026-12-05 weekly compared live-generation `next_open`/`touch` events slot by slot. Every research key was on serving. Serving held 36,621 rows research did not, in 36,617 slots:
+
+| | |
+|---|---|
+| slots research holds nothing in | 36,300 |
+| slots research holds another type in | 317 |
+| rows written by the poller (stay by design) | 311 |
+
+About 40,000 of them came from one night: the 2026-12-02 `add-ticker` rebuilds of APH, MNST, RUSHA, RUSHB, CTVA and SOXX, which repaired split-corrupted histories. `drop_unreproduced_events` deleted each ticker's old history on research, about 6,700 rows per ticker. Serving kept them, so the site still served a long `bb_lower_touch` on SOXX every session of April 2020, which research no longer produces, and nine `event_cofire` rows behind them.
+
+**The cause.** `PRUNE_SLOT_KEYS_SQL` found slots by reading research rows stamped since the last sync. A slot research emptied has no row left to stamp, so the prune could not see it. It handled a slot that changed type and missed one that lost every type. Every research delete path that can empty a slot had the gap: a ticker rebuild, the rejected-bar cascade in `db_io`, an ADR 207 retirement, a hand delete.
+
+**Options weighed.**
+
+1. **Each delete path reports its keys.** Misses hand deletes and every future path. Rejected.
+2. **Compare every slot at each sync.** It works (the comparison above took about two minutes on `wivie`), but it deletes by absence, which ADR 137 forbids because serving legitimately holds rows research does not. It also reads 5.5M keys from the Pi twice a day. Rejected for the sync; used once for the backfill below.
+3. **A delete record written by the database.** Chosen.
+
+**Decision.**
+
+1. `events_deleted(config_hash, ticker, signal_date, side, entry_kind, signal_type, deleted_at)`, indexed on `(config_hash, deleted_at)`. A statement-level `AFTER DELETE` trigger with a transition table fills it, so a 40,000-row rebuild delete costs one `INSERT ... SELECT`. It records `next_open` and `touch` rows of the generation `capitalscan.default_config_hash` names, so dropping a superseded generation records nothing. An unset setting records every generation: the filter fails toward recording.
+2. `PRUNE_SLOT_KEYS_SQL` takes the union of slots stamped since the line and slots in `events_deleted` since the same line and cutoff, and `LEFT JOIN`s research's current types. An emptied slot arrives with a NULL type.
+3. `PRUNE_EVENTS_SQL` aggregates the kept types with `FILTER (WHERE signal_type IS NOT NULL)` and `COALESCE` to an empty array. `<> ALL` against an empty array is true; against NULL it is NULL, which would keep every row and repeat the bug. The guards are unchanged: poller rows and referenced rows stay.
+4. **Backfill, once, by hand.** `scripts/one_shots/adr215_seed_emptied_slots.sh` repeats the slot comparison and writes each serving-only non-poller key into `events_deleted`. The next sync prunes them through the guarded path. Dry run first, `--write` after the owner reads it. This is the one delete decided by absence, and it is a reviewed one-shot, not sync behaviour.
+
+**What it does not change.** `event_cofire` is not pruned: a row with no event behind it is read by nothing, since the three views join it from `events`. `tickers` is still never pruned. `run_ticker_sync` still does not prune; the next nightly does. The trigger exists on serving too, because `cscan db migrate` applies to both stores; nothing reads serving's copy.
+
+**Retention.** None yet. A rebuild records about 40,000 rows and a week's superseded-slot drops a few thousand. Revisit if the table passes a few million rows.
+
+Migration `c7e4a2d91b58`. Tests: `test_sync_prune.py`, `test_events_deleted_migration.py`. Checked against a scratch database on `wivie` 2026-12-06: the trigger recorded only the live generation's shipped kinds, an emptied slot reached the delete with a NULL type, and the delete kept the poller's rows.

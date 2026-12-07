@@ -2127,20 +2127,34 @@ PRUNE_REJECT_KEYS_SQL = (
     "AND b.interval = '1d')"
 )
 
-# Every live-generation row research holds in a debounce slot it rewrote
-# since the last sync. All types in the slot, not only the rewritten one:
-# research can hold two (a superseded row a prediction references stays),
-# and serving must keep whichever ones research keeps.
+# Every debounce slot research rewrote or deleted from since the last sync,
+# with every live-generation type research still holds in it. All types,
+# not only the rewritten one: research can hold two (a superseded row a
+# prediction references stays), and serving must keep whichever ones
+# research keeps.
+#
+# **The second arm is ADR 215** (2026-12-06). Until then `touched` read only
+# rows stamped since the line, so a slot research *emptied* had no row to
+# find and its serving rows stayed: 36,300 of them by 2026-12-06, mostly the
+# split-corrupted histories the 2026-12-02 rebuilds of six tickers deleted.
+# `events_deleted` is filled by a trigger on every `DELETE FROM events`, so
+# an emptied slot now arrives here with one row and a NULL `signal_type`
+# (the `LEFT JOIN` finds nothing), which `PRUNE_EVENTS_SQL` reads as "research
+# keeps no type in this slot".
 PRUNE_SLOT_KEYS_SQL = (
     "WITH touched AS ("
-    "  SELECT DISTINCT ticker, signal_date, side, entry_kind FROM events "
+    "  SELECT ticker, signal_date, side, entry_kind FROM events "
     "  WHERE config_hash = :config_hash AND entry_kind IN ('next_open', 'touch') "
-    "  AND modified_at >= CAST(:since AS timestamptz) AND signal_date >= :cutoff"
+    "  AND modified_at >= CAST(:since AS timestamptz) AND signal_date >= :cutoff "
+    "  UNION "
+    "  SELECT ticker, signal_date, side, entry_kind FROM events_deleted "
+    "  WHERE config_hash = :config_hash AND entry_kind IN ('next_open', 'touch') "
+    "  AND deleted_at >= CAST(:since AS timestamptz) AND signal_date >= :cutoff"
     ") "
-    "SELECT e.ticker, e.signal_date, e.side, e.entry_kind, e.signal_type "
-    "FROM events e JOIN touched t ON e.ticker = t.ticker "
-    "AND e.signal_date = t.signal_date AND e.side = t.side AND e.entry_kind = t.entry_kind "
-    "WHERE e.config_hash = :config_hash"
+    "SELECT t.ticker, t.signal_date, t.side, t.entry_kind, e.signal_type "
+    "FROM touched t LEFT JOIN events e ON e.config_hash = :config_hash "
+    "AND e.ticker = t.ticker AND e.signal_date = t.signal_date "
+    "AND e.side = t.side AND e.entry_kind = t.entry_kind"
 )
 
 # Serving deletes, by key. Daily rows only: `bars_live` and hourly bars are
@@ -2175,9 +2189,16 @@ PRUNE_CHART_SQL = {
 # the server kept running the statement for hours after. Grouped, each slot
 # is one index probe and the type test is `<> ALL` on its own row: 18 s for
 # the same 20k, and minutes for 212k. → OPERATIONS.md
+#
+# **An emptied slot keeps an empty array, never NULL** (ADR 215). Its one
+# key row carries a NULL type; the `FILTER` drops it and the `COALESCE`
+# turns "nothing" into an empty array, against which `<> ALL` is true for every row.
+# `<> ALL (NULL)` is NULL, which would keep every row and repeat the bug.
 PRUNE_EVENTS_SQL = (
     "WITH s AS ("
-    "  SELECT ticker, signal_date, side, entry_kind, array_agg(signal_type) AS types"
+    "  SELECT ticker, signal_date, side, entry_kind,"
+    "  COALESCE(array_agg(signal_type) FILTER (WHERE signal_type IS NOT NULL),"
+    "  CAST(ARRAY[] AS text[])) AS types"
     "  FROM unnest("
     "    CAST(:tickers AS text[]), CAST(:dates AS date[]), CAST(:sides AS text[]),"
     "    CAST(:kinds AS text[]), CAST(:types AS text[])"
@@ -2234,10 +2255,12 @@ def prune_serving(
       `SYNC_MODIFIED_OVERLAP`; a full pass reads every reject from `cutoff`.
       `bar_rejects` is small and has no hot path, so either is cheap.
     - `events`: live-generation `next_open`/`touch` rows in a debounce slot
-      research rewrote since the last `ok` sync, of a `signal_type` research
-      does not hold in that slot. The slots come from the same `modified_at`
-      line the incremental `events` arm ships by, so the key set is never
-      larger than what the sync itself just read. With no prior `ok` sync
+      research rewrote or deleted from since the last `ok` sync, of a
+      `signal_type` research does not hold in that slot, every type when
+      research holds none. Rewritten slots come from the `modified_at` line
+      the incremental `events` arm ships by; deleted ones from
+      `events_deleted`, the record research's delete trigger writes (ADR
+      215), on the same line. With no prior `ok` sync
       there is no line, and the events prune skips rather than reading the
       whole generation. Referenced rows and poller rows stay
       (`PRUNE_EVENTS_SQL`).
@@ -2298,7 +2321,9 @@ def prune_serving(
                         "dates": [r[1] for r in slot_rows],
                         "sides": [str(r[2]) for r in slot_rows],
                         "kinds": [str(r[3]) for r in slot_rows],
-                        "types": [str(r[4]) for r in slot_rows],
+                        # NULL marks a slot research emptied (ADR 215);
+                        # `str(None)` would ship the type "None".
+                        "types": [None if r[4] is None else str(r[4]) for r in slot_rows],
                     },
                 )
             )
