@@ -2050,6 +2050,29 @@ of machine time:
 - The old copy is `capitalscan_ws_old` (22 GB). Drop it once nothing
   needs it.
 
+**Third run, 2026-12-07** (bars to 2026-12-04, alembic `c7e4a2d91b58`),
+about 45 min of machine time:
+
+- Step 1 found 8 `backtest_compute` runs from 2026-11-18 with `params`
+  `{"verify_skip": ...}`, the PR #170 timing runs, and the 17,116 live
+  events (AAPL, MSFT, TSM) the last of them rewrote. Exported to
+  `C:\Users\daris\capitalscan_ws_backup_20261207` and **not reloaded**:
+  every one of the 17,116 keys is in the new copy, 17,098 with the same
+  entry, exit and return, and the other 18 were open on 2026-11-17 and
+  have resolved on `wivie` since. The new copy is the newer one.
+- Dump 4m12s, 4.1 GB. Copy 29m38s. Restore 7m56s, two
+  `transaction_timeout` errors and nothing else. `VACUUM (PARALLEL 0,
+  ANALYZE)` 37 s.
+- Step 4: all 35 tables, the 8 sequences, triggers, functions and object
+  counts matched `wivie` exactly. The old copy held no relation the new
+  one lacks and no table with more rows.
+- Step 8 as in the second run, `grant_statements` minus the first.
+- `capitalscan_ws_old` dropped the same day, both copies of the dump
+  deleted, and `docker_data.vhdx` compacted from 75.3 GB to 48.5 GB by
+  the steps under "Dead tuples reclaimed" below. `diskpart` needs an
+  elevated prompt; from an agent shell, `Start-Process -Verb RunAs`
+  raises the UAC prompt.
+
 ## The nightly ticker refresh blanked `tickers` metadata (2026-09-01 to 2026-10-15)
 
 **Symptom.** Found comparing the old workstation copy against a refresh:
@@ -2393,6 +2416,17 @@ Pass settings through `PGOPTIONS` instead.
 
 The Pi's free space went from 23 GB to 26 GB. Its SD card is the slow
 part: the same `events` rewrite took 8 min on `wivie`'s SSD.
+
+**Second run, 2026-12-07.** `wivie`'s `events` had grown back to 17.8 GB
+against 13.2 GB for the same rows freshly restored on the workstation that
+morning, 4.6 GB in 19 days after PR #170. The table's update counters are
+cumulative since the September restore, so they do not say which writer
+did it. `wivie`, 11:52 to 12:04 PT on a Monday with no job running: 27 GB
+to 22 GB, `events` 8m03s, `bars` 33 s, `path` 68 s, `indicators` 41 s,
+then a database-wide `VACUUM (ANALYZE)`. The Pi run is a one-shot systemd
+timer, `capscan-vacfull-20261208`, at 01:00 PT the next night, outside
+the session and before the 05:30 premarket; `journalctl -u
+capscan-vacfull-20261208` holds its sizes.
 
 **Docker Desktop's disk file does not shrink on its own.** On the
 workstation, `docker_data.vhdx` is not sparse, so the space freed inside
