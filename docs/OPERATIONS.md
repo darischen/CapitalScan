@@ -2575,7 +2575,7 @@ MSGS is in neither universe and its 8 predictions since are cosmetic, so
 the damage is display only. No re-fetch can repair it; it needs the
 pre-2026-07-17 rows divided by 1.328 by hand (BACKLOG).
 
-**Fix (PR, 2026-12-08).**
+**Fix (PR #209, 2026-12-08).**
 
 - `refetch_is_complete`: a re-fetch must return 95% of the stored rows
   over its window. Short of that it writes nothing, logs
