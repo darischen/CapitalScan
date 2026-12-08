@@ -32,6 +32,8 @@ a later run, which is safe because the UPDATE is idempotent.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from sqlalchemy import Engine, text
 
 __all__ = [
@@ -145,6 +147,10 @@ def extremum_label_sql(horizons: tuple[int, ...], family: str = "peak") -> str:
         -- `path` to aggregate and this predicate excludes them anyway.
         WHERE config_hash = :config_hash AND entry_price IS NOT NULL
           AND (in_trade OR in_watch)
+          -- Held back for an unapplied split (`ingest.split_quarantine`,
+          -- 2026-12-08). `path_capture` skips the same tickers, so the two
+          -- still describe one population; `outcomes` waits on these labels.
+          AND NOT (ticker = ANY(CAST(:held_tickers AS text[])))
     ),
     agg AS (
         SELECT p.event_id,
@@ -162,7 +168,11 @@ def extremum_label_sql(horizons: tuple[int, ...], family: str = "peak") -> str:
 
 
 def backfill_extremum_labels(
-    engine: Engine, config_hash: str, horizons: tuple[int, ...], family: str = "peak"
+    engine: Engine,
+    config_hash: str,
+    horizons: tuple[int, ...],
+    family: str = "peak",
+    held_tickers: Sequence[str] = (),
 ) -> int:
     """Write one family's labels for one `config_hash`. Returns rows updated.
 
@@ -174,11 +184,14 @@ def backfill_extremum_labels(
     Idempotent. Re-running recomputes from `path`, so an event whose
     forward window closed since the last run picks up its value, and one
     whose window is still open stays NULL rather than being frozen at a
-    partial maximum.
+    partial maximum. `held_tickers` are skipped (`ingest.split_quarantine`):
+    `outcomes` resolves a prediction once these labels exist, so a label
+    read across an unapplied split would enter the forward log.
     """
     with engine.begin() as conn:
         result = conn.execute(
-            text(extremum_label_sql(horizons, family)), {"config_hash": config_hash}
+            text(extremum_label_sql(horizons, family)),
+            {"config_hash": config_hash, "held_tickers": list(held_tickers)},
         )
     return int(result.rowcount)
 

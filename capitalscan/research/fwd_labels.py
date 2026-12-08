@@ -25,6 +25,8 @@ interpolated (invariant 4): a missing bar leaves NULL for a later run.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from sqlalchemy import Engine, text
 
 __all__ = ["backfill_fwd_returns", "fwd_ret_fill_sql"]
@@ -52,6 +54,11 @@ def fwd_ret_fill_sql(horizons: tuple[int, ...]) -> str:
            -- The population `predict` scores and `peak_labels` labels
            -- (ADR 200). Rows in neither universe wait for `weekly`.
            AND (in_trade OR in_watch)
+           -- Held back for an unapplied split (`ingest.split_quarantine`,
+           -- 2026-12-08): a window across the ex-date reads a fake return
+           -- that NULL-only filling never revisits. SITM's 2026-12-04 row
+           -- kept -0.6934 for a real -0.0802.
+           AND NOT (ticker = ANY(CAST(:held_tickers AS text[])))
            AND ({any_null})
     ),
     b AS (
@@ -80,12 +87,20 @@ def fwd_ret_fill_sql(horizons: tuple[int, ...]) -> str:
     """
 
 
-def backfill_fwd_returns(engine: Engine, config_hash: str, horizons: tuple[int, ...]) -> int:
+def backfill_fwd_returns(
+    engine: Engine,
+    config_hash: str,
+    horizons: tuple[int, ...],
+    held_tickers: Sequence[str] = (),
+) -> int:
     """Fill missing `fwd_ret_{h}d` for one `config_hash`. Returns rows updated.
 
     Idempotent: a second run finds nothing to change until another window
-    closes.
+    closes. `held_tickers` are skipped (`ingest.split_quarantine`).
     """
     with engine.begin() as conn:
-        result = conn.execute(text(fwd_ret_fill_sql(horizons)), {"config_hash": config_hash})
+        result = conn.execute(
+            text(fwd_ret_fill_sql(horizons)),
+            {"config_hash": config_hash, "held_tickers": list(held_tickers)},
+        )
     return int(result.rowcount)
