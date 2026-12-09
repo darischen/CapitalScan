@@ -160,7 +160,10 @@ step found both: one-day moves in the rows Yahoo does not serve, checked
 against recorded split ratios. `cscan vendor-audit` runs both steps on the
 first Sunday of each month (ADR 216, OPERATIONS). On the workstation's copy
 from before the repair it flagged SITM, MSGS and AVB and nothing else in
-those six tickers.
+those six tickers. The first full run on `wivie` (2026-12-09, 7m31s, after
+the repair) found 0 findings across 1,462 tickers, with EMBJ, LBRDA and
+AVB's 08-14 row under Yahoo's side. The timer's first run is
+2027-01-03 03:00 PT.
 
 ### Check the 2026-12-05 weekly against ADR 211 (due 2026-12-05)
 

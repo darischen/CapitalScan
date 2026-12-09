@@ -240,6 +240,15 @@ class TestRun:
         assert sorted(spans["ticker"]) == ["AVB", "EMBJ"]
         assert set(spans.columns) >= {"kind", "ratio", "split_ex_date", "reading"}
 
+    def test_an_empty_section_still_writes_its_header(self, tmp_path, _fake_runs) -> None:
+        # The first full run, 2026-12-09, found no seams and wrote a
+        # one-byte seams CSV that `pd.read_csv` refuses to parse.
+        _run(tmp_path, tickers=["AAPL"])
+        for name, column in (("spans", "kind"), ("seams", "split_factor")):
+            frame = pd.read_csv(tmp_path / f"2026-12-13-{name}.csv")
+            assert frame.empty
+            assert {column, "reading"} <= set(frame.columns)
+
     def test_a_finding_notifies_once(self, tmp_path, _fake_runs) -> None:
         n = _Notifier()
         result = _run(tmp_path, notifier=n)

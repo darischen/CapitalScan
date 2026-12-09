@@ -2751,6 +2751,23 @@ one delisted name breaks: AVB and MSGS took six tickers to 67%.
 under 95% of stored closes, so no report was written. The unit retries an
 hour later, four starts a day.
 
+**The baseline, from the first full run (2026-12-09, by hand, 7m31s).**
+Compare each month against it.
+
+- **0 findings.** The seam check read all 79,419 stored closes Yahoo does
+  not serve and matched nothing, the day after MSGS and AVB were repaired.
+  The full universe adds no noise to the six-ticker test.
+- **8,532 closes off by more than 1%, all explained.** They are exactly
+  the three Yahoo's-side spans: AVB 1 + EMBJ 5,850 + LBRDA 2,681. A month
+  with more off rows than its spans hold has a new difference.
+- **Six tickers not served:** AET, BMS, MOLX, PSKY, SCG, TLAB. PSKY is the
+  symbol retired for SKYD on 2026-11-04 (ADR 207).
+- **Coverage 98.7%** (6,038,599 of 6,118,018), 3.7 points above the
+  floor. Each delisted history Yahoo drops spends some of that.
+
+A clean section writes its CSV with the header and no rows. The first run
+wrote a one-byte seams file, fixed the same day.
+
 ## The premarket sync sat in the events prune for four hours (2026-11-23)
 
 **What happened.** The 05:30 PT premarket ran every step `ok` through
