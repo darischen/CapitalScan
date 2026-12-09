@@ -29,7 +29,7 @@ def test_nightly_collects_both_daily_passes() -> None:
 
 def test_nightly_rebuilds_after_its_window_and_before_the_backtest() -> None:
     source = inspect.getsource(cli.nightly)
-    events = source.index("compute.run_events(tickers, start, end")
+    events = source.index("compute.run_events(derived, start, end")
     rebuild = source.index("_rebuild_history(")
     next_open = source.index("_tickers_with_open_next_open(")
     assert events < rebuild < next_open

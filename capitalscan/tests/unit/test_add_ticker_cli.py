@@ -80,6 +80,8 @@ def calls(monkeypatch) -> list:
     for name in ("run_indicators", "run_universe", "run_events"):
         monkeypatch.setattr(compute, name, rec(name))
     monkeypatch.setattr(cli, "backtest", rec("backtest"))
+    # Nothing held: the history is on one scale (`ingest.split_quarantine`).
+    monkeypatch.setattr(ingest, "split_quarantine", rec("split_quarantine", {}))
     monkeypatch.setattr(db_io, "drop_unreproduced_events", rec("drop_unreproduced_events", 0))
     monkeypatch.setattr(
         path_backfill_mod, "run_path_backfill", rec("run_path_backfill", PathBackfillReport())
@@ -111,6 +113,7 @@ def test_a_fund_runs_every_step_in_order(calls):
         "run_bars_hourly",
         "run_actions",
         "run_shares",
+        "split_quarantine",
         "run_indicators",
         *["run_universe"] * len(QUARTERS),
         "run_events",
@@ -323,3 +326,27 @@ def test_add_ticker_accepts_its_flags_from_the_command_line():
     # CI forces colour, and rich styles "-" and "-ship" separately.
     plain = re.sub(r"\x1b\[[0-9;]*m", "", out.output)
     assert "--ship" in plain and "--etf" in plain
+
+
+def test_a_held_history_is_not_rebuilt(calls, monkeypatch):
+    """SITM, 2026-12-07: a rebuild on a history still on two scales put a
+    fake signal on the site. The fetch steps run; nothing derived does."""
+    held = {"VGT": "split 3 on 2026-12-07: stored close 424.31 then 130.09 still reads unadjusted"}
+    monkeypatch.setattr(ingest, "split_quarantine", lambda engine, tickers, end: held)
+
+    with pytest.raises(typer.Exit) as exc:
+        _run("VGT", etf=True)
+
+    assert exc.value.exit_code == 1
+    names = _names(calls)
+    assert "run_shares" in names
+    for step in (
+        "run_indicators",
+        "run_universe",
+        "run_events",
+        "backtest",
+        "run_path_backfill",
+        "drop_unreproduced_events",
+        "run_ticker_sync",
+    ):
+        assert step not in names, step

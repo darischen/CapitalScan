@@ -18,6 +18,7 @@ return series from (invariant 4, no fabricated value).
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
@@ -477,6 +478,7 @@ def run_path_capture(
     quiet: bool = False,
     max_workers: int = 1,
     config_hash: str | None = None,
+    held_tickers: Sequence[str] = (),
 ) -> PathBackfillReport:
     """Task 10.6: live path capture — the nightly-scheduled counterpart to
     `run_path_backfill` that accumulates each event's forward path as
@@ -497,6 +499,10 @@ def run_path_capture(
     `indicators`/`bars` in the existing schedule (DESIGN §9.4) — each run
     only touches tickers with at least one incomplete-window event, so
     cost scales with recent signal volume, not with total event history.
+
+    `held_tickers` are skipped (`ingest.split_quarantine`, 2026-12-08): a
+    path read across an unapplied split prices a fake move. The label
+    backfill skips the same tickers, so the two still cover one population.
     """
     window_days = window_days_for_config(config)
     chash = config_hash if config_hash is not None else compute_config_hash(config)
@@ -514,6 +520,8 @@ def run_path_capture(
                 {"window_days": window_days, "chash": chash},
             )
         ]
+    held = set(held_tickers)
+    tickers = [t for t in tickers if t not in held]
     return _run_path_job(
         engine,
         tickers,

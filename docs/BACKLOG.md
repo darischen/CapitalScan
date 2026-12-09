@@ -62,6 +62,38 @@ pull to "keep it in sync" is the mistake.
 
 ## Open
 
+### SITM's false 12-07 signal is still in the forward log (owner decision, found 2026-12-08)
+
+Prediction 1882834 (`bb_lower_touch`, `touch`, `p_touch_3` 0.885,
+in-population) was scored on 2026-12-07 on an event the unadjusted SITM
+history produced and the repaired one does not (OPERATIONS, "SITM's split
+re-fetch returned one row"). It resolves around 2026-12-14. ADR 210's
+precedent is `cscan outcomes-exclude 1882834 --reason split_corrupt_bars`
+on `wivie`; the sync carries it to serving. Its event, 389590933, stays on
+both stores with `touch_level` 368.71 and `in_trade` true, because the
+prediction references it, as EMBJ's and SNDK's did. The 25 cosmetic SITM
+outcomes resolved in the broken window match the pre-break `fwd_ret_5d`
+exactly and need nothing.
+
+### MSGS holds a fake 23% fall on 2026-07-17 (found 2026-12-08)
+
+The 2026-11-23 split re-fetch (1.328, ex 2026-10-27) wrote 90 adjusted rows
+from 2026-07-17 over 2,811 unadjusted ones, because Yahoo's MSGS series
+starts there: 387.41 on 07-16, 298.85 on 07-17. Its SMA200 and 52-week
+drawdown still span both scales. No re-fetch repairs it. The repair is the
+pre-07-17 daily rows divided by 1.328 and volume multiplied, with a
+`vendor_split_unadjusted` audit row, then `_rebuild_history` for MSGS.
+Display only: MSGS is in neither universe and its 8 predictions since
+2026-11-23 are cosmetic.
+
+### `add-ticker`'s own history fetch has no coverage check
+
+`refetch_is_complete` guards the nightly's split re-fetch only. `cscan
+add-ticker` re-fetches a whole history through `run_bars_daily` and upserts
+whatever comes back, so a repair run on a degraded vendor day could splice
+two scales the way MSGS's did. `split_quarantine` stops the rebuild when the
+ex-date pair reads unadjusted, not when the splice sits elsewhere.
+
 ### Check the 2026-12-05 weekly against ADR 211 (due 2026-12-05)
 
 The first weekly since `event_cofire` shipped. In the weekly journal

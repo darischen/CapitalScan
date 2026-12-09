@@ -13,7 +13,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from itertools import combinations
-from math import prod
+from math import log, prod
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -1406,6 +1406,180 @@ def reconcile_daily_splits(
 # "already done" test, so the re-fetch happens once per split.
 SPLIT_REFETCH_RULE = "split_history_refetched"
 
+# **A split re-fetch must cover the stored history it replaces** (2026-12-08).
+# Measured over every re-fetch logged to that date: 13 of 15 returned 99.8%
+# or more of the ticker's stored daily rows. The other two were logged done
+# all the same, so neither was ever tried again:
+#
+# - SITM (3-for-1, ex 2026-12-07) got 1 row of 1,770 on its ex-date, a day
+#   Yahoo also left 86 tickers without the session's bar. Its whole history
+#   stayed unadjusted, a fake 69% fall, and the nightly rebuilt SITM on it.
+# - MSGS (1.328, ex 2026-10-27) got 90 of 2,811 on 2026-11-23, because the
+#   vendor's series starts 2026-07-17. The 90 rows came back adjusted and
+#   the older ones did not: a fake 23% fall on 2026-07-17.
+SPLIT_REFETCH_MIN_COVERAGE = 0.95
+
+# `bar_rejects.rule` for a re-fetch that fell short. A flag, one per attempt;
+# the absence of a `SPLIT_REFETCH_RULE` row is what keeps it retrying.
+SPLIT_REFETCH_INCOMPLETE_RULE = "split_history_refetch_incomplete"
+
+
+def refetch_is_complete(fetched_rows: int, stored_rows: int) -> bool:
+    """Does a split re-fetch cover the daily history it would replace?
+
+    **A partial re-fetch is worse than none.** Its rows are on the vendor's
+    new state and the rest of `bars` is on the old one, so writing it splices
+    two price scales together (MSGS), and logging it done stops every retry
+    (SITM). `stored_rows` counts the ticker's stored daily bars over the
+    re-fetch window; with nothing stored, any row at all completes it.
+    """
+    if stored_rows <= 0:
+        return fetched_rows > 0
+    return fetched_rows >= SPLIT_REFETCH_MIN_COVERAGE * stored_rows
+
+
+def _stored_daily_rows(engine: Engine, ticker: str, start: date, end: date) -> int:
+    """Stored daily bars for `ticker` from `start` through `end`, inclusive."""
+    with engine.connect() as conn:
+        n = conn.execute(
+            text(
+                "SELECT count(*) FROM bars WHERE ticker = :t AND interval = '1d' "
+                "AND ts >= :s AND ts < :e"
+            ),
+            {"t": ticker, "s": start, "e": end + timedelta(days=1)},
+        ).scalar_one()
+    return int(n)
+
+
+def split_looks_unapplied(
+    before_close: float | None, after_close: float | None, ratio: float | None
+) -> bool:
+    """Do the stored closes either side of an ex-date still sit on two scales?
+
+    **Not `daily_split_state`, on purpose.** That one decides whether to
+    rewrite prices, so it answers "unresolved" unless the jump sits within
+    `SPLIT_STATE_TOLERANCE` of a hypothesis, and a wrong rewrite corrupts a
+    correct series. SITM's unadjusted 424.31 then 130.09 sits 8.7% off its
+    ratio of 3, because SITM really fell 8% on its ex-date, so nothing
+    rewrote it and nothing said so. Holding a ticker back costs a night, not
+    a price, so this takes the nearer hypothesis in log space: an unadjusted
+    series sits closer to `ratio` than to 1.
+
+    Near-unity ratios stay undecidable (`MIN_DETECTABLE_SPLIT_DISTANCE`), and
+    a missing or non-positive input decides nothing.
+    """
+    if before_close is None or after_close is None or ratio is None:
+        return False
+    if not (before_close > 0 and after_close > 0 and ratio > 0):
+        return False
+    if abs(ratio - 1.0) < MIN_DETECTABLE_SPLIT_DISTANCE:
+        return False
+    observed = log(before_close / after_close)
+    return abs(observed - log(ratio)) < abs(observed)
+
+
+SPLIT_QUARANTINE_SQL = """
+SELECT c.ticker, c.ex_date, c.ratio,
+       EXISTS (SELECT 1 FROM bar_rejects r
+                WHERE r.ticker = c.ticker AND r.rule = :rule
+                  AND r.ts = c.ex_date::timestamp)                    AS refetched,
+       EXISTS (SELECT 1 FROM bars b
+                WHERE b.ticker = c.ticker AND b.interval = '1d'
+                  AND b.ts < c.ex_date)                              AS has_history,
+       (SELECT b.close FROM bars b
+         WHERE b.ticker = c.ticker AND b.interval = '1d' AND b.ts < c.ex_date
+         ORDER BY b.ts DESC LIMIT 1)                                 AS before_close,
+       (SELECT b.close FROM bars b
+         WHERE b.ticker = c.ticker AND b.interval = '1d' AND b.ts >= c.ex_date
+         ORDER BY b.ts LIMIT 1)                                      AS after_close
+  FROM corporate_actions c
+ WHERE c.action_type = 'split' AND c.ratio IS NOT NULL
+   AND c.ex_date >= :cutoff AND c.ex_date <= :end
+   AND c.ticker = ANY(:tickers)
+ ORDER BY c.ticker, c.ex_date
+"""
+
+
+def split_quarantine(
+    engine: Engine,
+    tickers: Sequence[str],
+    end: date,
+    lookback_days: int = SPLIT_RECONCILE_DAYS,
+) -> dict[str, str]:
+    """Tickers whose stored daily history is not on one scale yet, with why.
+
+    Two ways in, both from SITM on 2026-12-07: a recent split whose
+    full-history re-fetch has not completed (`refetch_is_complete`), or
+    stored closes across its ex-date that still read unadjusted
+    (`split_looks_unapplied`). A ticker with no bars before the ex-date has
+    nothing to splice and is never held.
+
+    Read-only. The caller decides what holding back means.
+    """
+    if not tickers:
+        return {}
+    cutoff = end - timedelta(days=lookback_days)
+    with engine.connect() as conn:
+        rows = (
+            conn.execute(
+                text(SPLIT_QUARANTINE_SQL),
+                {
+                    "rule": SPLIT_REFETCH_RULE,
+                    "cutoff": cutoff,
+                    "end": end,
+                    "tickers": list(tickers),
+                },
+            )
+            .mappings()
+            .all()
+        )
+    held: dict[str, str] = {}
+    for row in rows:
+        ticker = str(row["ticker"])
+        ex_date = _as_day(row["ex_date"])
+        ratio = float(row["ratio"])
+        before = None if row["before_close"] is None else float(row["before_close"])
+        after = None if row["after_close"] is None else float(row["after_close"])
+        if not row["refetched"] and row["has_history"]:
+            held.setdefault(
+                ticker, f"split {ratio:g} on {ex_date}: full-history re-fetch not complete"
+            )
+        elif split_looks_unapplied(before, after, ratio):
+            held.setdefault(
+                ticker,
+                f"split {ratio:g} on {ex_date}: stored close {before:.2f} then "
+                f"{after:.2f} still reads unadjusted",
+            )
+    return held
+
+
+SPLIT_QUARANTINE_JOB = "split_quarantine"
+
+
+def run_split_quarantine_report(
+    engine: Engine, tickers: Sequence[str], end: date
+) -> dict[str, str]:
+    """`split_quarantine`, recorded as its own `runs` row and printed.
+
+    `runs.notes` names every held ticker and why, so `cscan system-status`
+    and a reader of `runs` see it without the nightly log. `rows_written`
+    stays 0: the report writes no rows.
+    """
+    with run_job(engine, SPLIT_QUARANTINE_JOB, {"as_of": end.isoformat()}) as report:
+        held = split_quarantine(engine, tickers, end)
+        report.notes = f"{len(held)} ticker(s) held back for an unapplied split" + (
+            ": " + "; ".join(f"{t} ({why})" for t, why in sorted(held.items())) if held else ""
+        )
+        report.rows_written = 0
+    for ticker, why in sorted(held.items()):
+        console.print(
+            f"[bold yellow]held back[/bold yellow] {ticker}: {why}. No indicators, events, "
+            "labels or rebuild this run; the next run retries the re-fetch, and "
+            f"`cscan add-ticker {ticker}` repairs it once the vendor serves the full "
+            "adjusted history"
+        )
+    return held
+
 
 def refetch_history_for_new_splits(
     engine: Engine,
@@ -1428,8 +1602,11 @@ def refetch_history_for_new_splits(
 
     Re-fetching from the ticker's first stored bar puts every row on one
     vendor state, with this `run_id`, so `reconcile_daily_splits` then
-    adjusts all of it or none of it. A ticker whose re-fetch returns nothing
-    gets no ledger row and is tried again next run.
+    adjusts all of it or none of it. A ticker whose re-fetch does not cover
+    its stored history (`refetch_is_complete`) writes nothing but a
+    `SPLIT_REFETCH_INCOMPLETE_RULE` flag, gets no ledger row, and is tried
+    again next run. Until 2026-12-08 only an empty re-fetch was retried, and
+    SITM's one row and MSGS's 90 were each logged done.
     """
     if not tickers:
         return []
@@ -1470,6 +1647,39 @@ def refetch_history_for_new_splits(
         raw["source"] = "yahoo"
         raw["run_id"] = run_id
         clean, rejects = validate_bars(raw, _read_corporate_actions(engine, [sym]))
+        stored = _stored_daily_rows(engine, sym, start, end)
+        if not refetch_is_complete(len(clean), stored):
+            # Write nothing: the partial rows would splice two vendor states
+            # (MSGS), and no ledger row is what makes the next run retry
+            # (SITM). `split_quarantine` holds the ticker back meanwhile.
+            db_io.append(
+                engine,
+                "bar_rejects",
+                [
+                    {
+                        "ticker": sym,
+                        "ts": pd.Timestamp(_as_day(ex)),
+                        "rule": SPLIT_REFETCH_INCOMPLETE_RULE,
+                        "severity": "flag",
+                        "payload": _json_safe_payload(
+                            {
+                                "ex_date": str(_as_day(ex)),
+                                "start": str(start),
+                                "rows_fetched": len(clean),
+                                "rows_stored": stored,
+                            }
+                        ),
+                        "run_id": run_id,
+                    }
+                    for ex in group["ex_date"]
+                ],
+            )
+            console.print(
+                f"[bold yellow]warn[/bold yellow] {sym}: split re-fetch returned "
+                f"{len(clean):,} of {stored:,} stored daily rows; nothing written, "
+                "retried next run"
+            )
+            continue
         for r in rejects:
             r["run_id"] = run_id
         if rejects:

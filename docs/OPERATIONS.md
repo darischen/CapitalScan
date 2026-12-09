@@ -2073,6 +2073,14 @@ about 45 min of machine time:
   elevated prompt; from an agent shell, `Start-Process -Verb RunAs`
   raises the UAC prompt.
 
+**Fourth run, 2026-12-08** (bars to 2026-12-07), 00:02 to 01:05 PT: step 1
+found nothing, dump 4m10s, copy 30m18s, restore 10m06s with six
+`transaction_timeout` errors, `VACUUM` 21 s, step 4 identical. Step 6 failed
+on `events`: the old copy held 1,880 more rows. Every one was a row `wivie`
+had deleted since the third run, 2,493 of them SITM's, which is how the
+split re-fetch failure below was found. Read a step 6 failure as a question
+about `wivie` before treating it as workstation-only data.
+
 ## The nightly ticker refresh blanked `tickers` metadata (2026-09-01 to 2026-10-15)
 
 **Symptom.** Found comparing the old workstation copy against a refresh:
@@ -2524,6 +2532,76 @@ price to 0 is refused (`split_adjust_non_positive`).
 
 **Data repair.** `cscan add-ticker EMBJ,SNDK` on `wivie` re-fetched both
 histories and rebuilt indicators, events and paths. Then the weekly restarted.
+
+## SITM's split re-fetch returned one row and was logged done (2026-12-07)
+
+**Symptom.** Found 2026-12-08 while verifying a workstation refresh: the
+13:15 nightly on 2026-12-07 had deleted 831 of SITM's historical
+`next_open` events (2019-2025) and the sync pruned them from serving.
+Behind that, SITM's daily bars read 424.31 on 12-04 and 130.09 on 12-07:
+a 3-for-1 split, ex 2026-12-07, never applied to stored history.
+
+**Cause, a chain of four.**
+
+1. Yahoo was degraded that day: 86 tickers lacked the 12-07 bar on the
+   nightly's first pass, and the 05:30 premarket had rejected SITM's 12-04
+   bar as half-adjusted (`close_outside_range`, close 141.44 against a
+   423-449 range).
+2. `refetch_history_for_new_splits` asked for SITM's history from
+   2019-11-20, got **1 row of 1,770**, and wrote the `split_history_refetched`
+   ledger row anyway. Only an empty re-fetch was retried.
+3. `reconcile_daily_splits` read 424.31 then 130.09 as `unresolved`: 8.7%
+   off the ratio against `SPLIT_STATE_TOLERANCE` 0.08, because SITM really
+   fell 8% that day. It only rewrites rows the current run fetched, so it
+   could not have fixed it either way.
+4. The ledger row put SITM in `history_rewritten`, and `_rebuild_history`
+   rebuilt it on the unadjusted series.
+
+**What the rebuild wrote, on research and serving.** Bands of
+271/416/561 against a 130.09 close; a 12-07 `bb_lower_touch` (touch level
+368.71), scored into the forward log at `p_touch_3` 0.885 (prediction
+1882834); a market cap tripled in every quarter (post-split shares times
+unadjusted prices), which put SITM in the trade universe from 2025-09-30;
+`fwd_ret_1d` -0.6934 on the 12-04 event for a real -0.0802; and, because
+its backtest ran `cosmetic=False` while the weekly runs `True`,
+`drop_unreproduced_events` deleted all 2,493 weekly-priced rows for a
+ticker in neither universe.
+
+**A second victim, older.** The re-fetch backlog run of 2026-11-23 got 90
+of 2,811 rows for MSGS (1.328, ex 2026-10-27), because Yahoo's MSGS series
+starts 2026-07-17. The 90 rows came back adjusted and the older ones did
+not: a fake 23% fall on 2026-07-17 (387.41 to 298.85), still in `bars`.
+MSGS is in neither universe and its 8 predictions since are cosmetic, so
+the damage is display only. No re-fetch can repair it; it needs the
+pre-2026-07-17 rows divided by 1.328 by hand (BACKLOG).
+
+**Fix (PR #209, 2026-12-08).**
+
+- `refetch_is_complete`: a re-fetch must return 95% of the stored rows
+  over its window. Short of that it writes nothing, logs
+  `split_history_refetch_incomplete`, and retries next run. Of the 15
+  re-fetches logged, the 13 good ones covered 99.8% or more; SITM and MSGS
+  covered 0.1% and 3.2%.
+- `split_quarantine`: a ticker with a recent split whose re-fetch has not
+  completed, or whose closes across the ex-date still read closer to the
+  ratio than to 1 (`split_looks_unapplied`), is held back by the nightly:
+  no indicators, events, next-open backtest, path, labels or rebuild. With
+  no t-1 indicator row the poller skips it as a stale band (ADR 202), and
+  with no labels `outcomes` cannot resolve it. A `split_quarantine` row in
+  `runs` names each held ticker and why. Run against the pre-repair copy,
+  it held exactly SITM; on `wivie`'s 16 splits of the last 120 days it
+  holds none.
+- `add-ticker` refuses to rebuild a held ticker.
+- `_rebuild_history` backtests `cosmetic=True`, the weekly's scope, which
+  also rewrites every `fwd_ret_*d` the NULL-only nightly fill would keep.
+
+**Data repair, 2026-12-08 01:22 PT.** `cscan add-ticker SITM --ship` on
+`wivie` under the nightly lock (5 min): 1,770 adjusted bars, bands
+121.72/142.98/164.23 on 12-07, 0 of 28 quarters in trade, shipped to
+serving. Then `fwd_ret_1d` on event 367440418 set back to NULL by hand.
+Left for the owner: prediction 1882834 and its event 389590933, which
+stays because the prediction references it (ADR 210's EMBJ case), and the
+cosmetic rows the weekly of 2026-12-12 re-prices.
 
 ## The premarket sync sat in the events prune for four hours (2026-11-23)
 

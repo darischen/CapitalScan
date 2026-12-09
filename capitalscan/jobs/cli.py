@@ -2378,6 +2378,12 @@ def _rebuild_history(engine, tickers: list[str], config, chash: str, start: date
     # The cleanup's cutoff: every slot this run wrote carries its `run_id`.
     events_run_id = report.run_id
 
+    # **`cosmetic=True`, the weekly's scope** (2026-12-08). This passed False,
+    # so the backtest wrote nothing for a ticker in neither universe and the
+    # `drop_unreproduced_events` below deleted every row the weekly had priced
+    # for it: 2,493 of SITM's on 2026-12-07, back to 2019. It also rewrites
+    # every event's `fwd_ret_*d`, which the nightly fills only where NULL, so
+    # a label read across a bad split heals in the same rebuild.
     backtest(
         tickers=",".join(tickers),
         workers=1,
@@ -2385,7 +2391,7 @@ def _rebuild_history(engine, tickers: list[str], config, chash: str, start: date
         config_name=None,
         phase="all",
         chunk_size=25,
-        cosmetic=False,
+        cosmetic=True,
         quiet=False,
     )
 
@@ -2556,6 +2562,18 @@ def add_ticker(
     if companies:
         report = ingest.run_earnings(companies, historical=True, forward_days=0)
         console.print(f"earnings: {report.rows_written:,} written")
+    # **No rebuild on a history that is not on one scale** (2026-12-08), the
+    # same test the nightly holds a ticker back on. Rebuilding SITM on its
+    # unadjusted history is what put a fake signal on the site.
+    held = ingest.split_quarantine(engine, tickers, end)
+    if held:
+        for ticker, why in sorted(held.items()):
+            console.print(f"[red]error[/red]: {ticker} held back: {why}")
+        console.print(
+            "Nothing rebuilt. Rerun once the vendor serves the full adjusted history, "
+            "or back-adjust the stored rows by hand (OPERATIONS.md)."
+        )
+        raise typer.Exit(code=1)
     _rebuild_history(engine, tickers, config, chash, start, end)
 
     if ship:
@@ -3881,6 +3899,24 @@ def nightly(
                     f"{end.isoformat()} bar; the next nightly or premarket run retries them: "
                     f"{' '.join(still)}"
                 )
+    # **Hold back a ticker whose split is not on one scale yet** (2026-12-08).
+    # SITM's ex-date re-fetch came back with 1 row of 1,770 and was logged
+    # done, so this chain rebuilt SITM on unadjusted history: a fake 69%
+    # fall, bands at 271/416/561 against a 130 close, a 12-07
+    # `bb_lower_touch` scored into the forward log, and a tripled market cap
+    # that put it in the trade universe. A held ticker gets no indicator row,
+    # so the poller skips it as a stale band (ADR 202), and no events,
+    # backtest, path, labels or rebuild, so nothing resolves against it
+    # either. The next run retries the re-fetch. A failed check is reported
+    # and holds nothing back, which is the behaviour before this existed.
+    quarantined: dict[str, str] = {}
+    try:
+        quarantined = ingest.run_split_quarantine_report(engine, tickers, end)
+    except Exception as exc:  # noqa: BLE001 - reported; the chain runs as it did before
+        console.print(f"[yellow]warn[/yellow] split quarantine check skipped: {exc}")
+    history_rewritten -= set(quarantined)
+    held = sorted(quarantined)
+    derived = [t for t in tickers if t not in quarantined]
     # **Report active tickers whose daily bars stopped** (2026-11-18). Ten
     # acquired or delisted names stayed `is_active` for up to three months
     # in 2026 and every nightly kept fetching them (BACKLOG "Ten tickers
@@ -3897,7 +3933,7 @@ def nightly(
     except Exception as exc:  # noqa: BLE001 - informational; the chain does not depend on it
         console.print(f"[yellow]warn[/yellow] stale-ticker report skipped: {exc}")
     compute.run_indicators(
-        tickers, start, end, params=config.indicators, max_workers=1, engine=engine
+        derived, start, end, params=config.indicators, max_workers=1, engine=engine
     )
     # **Breadth, after `indicators` because it reads them** (2026-09-24).
     # ADR 176 stores the fraction of the universe whose 20-day average sits
@@ -3914,7 +3950,7 @@ def nightly(
     # gate is backend-only -- a derived column that silently stops updating
     # is a diagnosis nobody should have to repeat.
     br.run_breadth(engine=engine)
-    compute.run_events(tickers, start, end, config=config, engine=engine)
+    compute.run_events(derived, start, end, config=config, engine=engine)
     # **A rewritten history gets its whole derived history rebuilt**
     # (2026-12-02). The window above covers five days, and a split re-fetch
     # or back-adjustment changes every bar back to the first. Reported, not
@@ -3985,9 +4021,13 @@ def nightly(
     # else tonight is already committed, and a next-open resolution failure
     # should not mark a good ingest bad. The next nightly, or `weekly`,
     # retries it.
-    open_next_open = _tickers_with_open_next_open(
-        engine, nightly_chash, config.exits.max_hold_days, end
-    )
+    open_next_open = [
+        t
+        for t in _tickers_with_open_next_open(
+            engine, nightly_chash, config.exits.max_hold_days, end
+        )
+        if t not in quarantined
+    ]
     if open_next_open:
         try:
             backtest(
@@ -4018,7 +4058,9 @@ def nightly(
     # row at all, so nightly-written rows were the one class of path row
     # with no recoverable origin even in principle.
     with ingest.run_job(engine, "path_capture", {"trigger": "nightly"}) as path_job:
-        path_report = run_path_capture(engine, config, path_job.run_id, quiet=True)
+        path_report = run_path_capture(
+            engine, config, path_job.run_id, quiet=True, held_tickers=held
+        )
         path_job.rows_written = path_report.rows_written
     # ADR 093's peak family, refreshed after path capture because it reads
     # what that step just wrote. Must run on a schedule, not only as a
@@ -4036,7 +4078,9 @@ def nightly(
         # peak-only refresh freezes ADR 175's trough columns and quietly
         # removes every new event from the training frame.
         pk.rows_written = sum(
-            backfill_extremum_labels(engine, chash, config.stats.fwd_ret_horizons, family)
+            backfill_extremum_labels(
+                engine, chash, config.stats.fwd_ret_horizons, family, held_tickers=held
+            )
             for family in FAMILIES
         )
         # **`fwd_ret_*d` too, or `outcomes` waits for Saturday** (2026-09-30).
@@ -4045,7 +4089,9 @@ def nightly(
         # NULL-only: a value the backtest stored is never touched.
         from capitalscan.research.fwd_labels import backfill_fwd_returns
 
-        filled = backfill_fwd_returns(engine, chash, config.stats.fwd_ret_horizons)
+        filled = backfill_fwd_returns(
+            engine, chash, config.stats.fwd_ret_horizons, held_tickers=held
+        )
         pk.rows_written += filled
         console.print(f"nightly: filled fwd_ret on {filled} event(s)")
     from capitalscan.jobs import sync as sync_job
