@@ -1,0 +1,17 @@
+[Unit]
+Description=CapitalScan vendor audit, first Sunday of the month at 03:00 (ADR 216)
+
+[Timer]
+# The first Sunday: days 1 to 7 that are a Sunday. Nothing else runs then.
+# The weekly starts Saturday 00:00 and finished by 13:46 on 2026-09-26, the
+# nightly's first Sunday slot is 13:15, and the Pi's poller, which fetches
+# from Yahoo on the same connection, does not run on a weekend. When the 1st
+# is that Sunday, `cscan monthly` may find this run's `running` row, refuse
+# (ADR 060) and retry an hour later, which is what its unit is built for.
+OnCalendar=Sun *-*-01..07 03:00:00
+# A Sunday the machine was off catches up at boot.
+Persistent=true
+Unit=capitalscan-vendor-audit.service
+
+[Install]
+WantedBy=timers.target

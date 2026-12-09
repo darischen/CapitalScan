@@ -112,7 +112,9 @@ vendor's unadjusted closes back over twenty years. Inside 120 days of the
 ex-date `reconcile_daily_splits` re-adjusts them, because every row is fresh
 from that run; after 2027-03-16 nothing would. Do not run `add-ticker` on a
 ticker the vendor serves unadjusted without checking its closes across the
-ex-date afterwards.
+ex-date afterwards. **The owner left both as they are (2026-12-09):** the
+stored rows are correct, and the monthly audit lists them under "Yahoo's
+side". If either leaves that list, it was re-fetched onto Yahoo's scale.
 
 ### `bars` holds two companies under CSRA (found 2026-12-08)
 
@@ -148,14 +150,17 @@ and each bad high equals the prior session's close exactly: a stale vendor
 print, not a split. Left as stored, since no factor explains them, but the
 backtest reads them when it orders that day's exits.
 
-### Run the vendor audit on a schedule (proposed 2026-12-08)
+### Run the vendor audit on a schedule (BUILT 2026-12-09, ADR 216)
 
 The 2026-12-08 audit compared every stored daily close with Yahoo's full
-series in 7 minutes of fetching and 40 seconds of comparison, read-only. It
-found AVB's seam, which had sat in `bars` in some form since the 2026-08-17
-split, and a monthly run would have found it in September. It would fit
-`monthly` or the first weekly of a month, reporting spans whose ratio holds
-off 1.0, with the known vendor-side cases (EMBJ, LBRDA) listed.
+series in 7 minutes of fetching and 40 seconds of comparison, read-only.
+**Correction (2026-12-09): the comparison did not find AVB or MSGS.**
+Yahoo keeps one AVB row and no MSGS history before 2026-07-17. The second
+step found both: one-day moves in the rows Yahoo does not serve, checked
+against recorded split ratios. `cscan vendor-audit` runs both steps on the
+first Sunday of each month (ADR 216, OPERATIONS). On the workstation's copy
+from before the repair it flagged SITM, MSGS and AVB and nothing else in
+those six tickers.
 
 ### Check the 2026-12-05 weekly against ADR 211 (due 2026-12-05)
 

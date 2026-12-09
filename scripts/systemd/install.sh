@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Install the CapitalScan nightly / weekly / monthly systemd timers on a
-# Linux research machine.
+# Install the CapitalScan systemd timers (nightly, premarket, weekly, monthly,
+# backup, ticker requests, vendor audit) on a Linux research machine.
 #
 #   scripts/systemd/install.sh            # install + enable + start timers
 #   scripts/systemd/install.sh --remove   # disable + delete them
@@ -13,7 +13,7 @@ set -euo pipefail
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 RUN_USER="${SUDO_USER:-$USER}"
 UNIT_DIR=/etc/systemd/system
-UNITS=(capitalscan-nightly capitalscan-premarket capitalscan-weekly capitalscan-monthly capitalscan-backup capitalscan-ticker-requests)
+UNITS=(capitalscan-nightly capitalscan-premarket capitalscan-weekly capitalscan-monthly capitalscan-backup capitalscan-ticker-requests capitalscan-vendor-audit)
 REMOVE=0
 [ "${1:-}" = "--remove" ] && REMOVE=1
 

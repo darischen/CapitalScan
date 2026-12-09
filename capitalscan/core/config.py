@@ -1062,6 +1062,72 @@ DEFAULT_STALE_TICKERS = StaleTickerParams()
 
 
 @dataclass(frozen=True)
+class VendorAuditParams:
+    """The monthly comparison of stored daily closes with Yahoo's (ADR 216).
+
+    Not a field of `Config`, same rationale as `StaleTickerParams`: it
+    decides what a report says, never what anything computes, so it must
+    not move `config_hash`. Every figure below comes from the first full
+    comparison, on `wivie` on 2026-12-08 (OPERATIONS.md).
+
+    **`close_tolerance`.** A stored close within this fraction of the
+    vendor's matches. 6,028,621 of 6,116,573 rows sat within 0.3% and one
+    row between 0.3% and 1%, so 1% separates agreement from a basis error
+    with room on both sides.
+
+    **`span_step`.** Consecutive off days whose log ratios sit within this
+    of each other form one span, so a steady ratio stays one line while a
+    level change (a second seam) starts another. Two percent absorbs the
+    4-decimal rounding of a low-priced close.
+
+    **`split_match_tolerance`.** The log distance at which a span's ratio
+    counts as the product of the splits after it. MSGS read 1.3280 against
+    its 1.328 split and LBRDA 0.9372 against 1 / 1.067 = 0.93721.
+
+    **`min_unexplained_rows`.** An unexplained span shorter than this is a
+    one-day difference: reported, never notified. Yahoo's AVB close of
+    184.06 on 2026-08-14 is the case.
+
+    **`min_row_coverage`.** The share of stored closes the vendor must
+    answer, or the run fails as a degraded vendor day and retries, rather
+    than reporting a truncated comparison as clean. 98.7% on 2026-12-08;
+    SITM's split re-fetch on 2026-12-07 got 1 row of 1,770.
+
+    **`seam_match_tolerance`.** Where Yahoo has no row to compare, a
+    one-day step in stored closes is a seam when its log size sits within
+    this of the product of splits on or after it. The step carries that
+    day's market move too: MSGS stepped 387.41 to 298.8479 on 2026-07-17,
+    0.025 off its 1.328, and AVB 195.50 to 68.933, 0.015 off its 2.793.
+    Yahoo served neither stretch, and these two seams were the ones the
+    2026-12-08 audit repaired.
+
+    **`seam_min_log_ratio`.** A product smaller than this (about a 15%
+    split) is never matched as a seam: a real day's move covers it.
+
+    **`seam_volume_sessions`.** Sessions each side of a seam whose median
+    volumes the report compares. A seam over unadjusted rows steps volume
+    by the split too (MSGS 1.33 against 1.328). Reported, never a filter:
+    AVB's read 2.35 against 2.793.
+
+    **`notes_limit`.** How many findings the `runs.notes` line names before
+    it says "+N more". The report names every one.
+    """
+
+    close_tolerance: float = 0.01
+    span_step: float = 0.02
+    split_match_tolerance: float = 0.01
+    min_unexplained_rows: int = 2
+    min_row_coverage: float = 0.95
+    seam_match_tolerance: float = 0.05
+    seam_min_log_ratio: float = 0.14
+    seam_volume_sessions: int = 5
+    notes_limit: int = 10
+
+
+DEFAULT_VENDOR_AUDIT = VendorAuditParams()
+
+
+@dataclass(frozen=True)
 class BenchmarkParams:
     """Session 13's benchmark arms (DESIGN §6.4-§6.6, ADRs 012, 017, 032, 061).
 

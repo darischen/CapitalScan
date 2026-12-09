@@ -1,0 +1,27 @@
+[Unit]
+Description=CapitalScan vendor audit: stored daily closes against Yahoo (ADR 216)
+After=network-online.target postgresql.service
+Wants=network-online.target
+# Bounded retry (ADR 160). `cscan vendor-audit` exits 1 only on a degraded
+# vendor day or a lock it could not take. Four starts a day; a cause that
+# never clears gives up, and next month's run reads the same history.
+StartLimitIntervalSec=1d
+StartLimitBurst=4
+
+[Service]
+# Type=simple, not oneshot: Restart= is only honoured for a non-oneshot
+# service (the nightly unit's note).
+Type=simple
+User={{USER}}
+WorkingDirectory={{REPO}}
+# Under the nightly lock, so it never reads `bars` while a nightly, a
+# premarket, a weekly or a ticker request writes them. It waits up to 6 h
+# for a job already running. A finding exits 0: report, never repair.
+ExecStart=/usr/bin/flock -w 21600 {{REPO}}/reports/nightly/nightly.lock {{REPO}}/.venv/bin/cscan vendor-audit
+Restart=on-failure
+RestartSec=1h
+# Up to 6 h waiting for the lock, then ~8 min of fetching.
+RuntimeMaxSec=7h
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=capscan-vendor-audit
