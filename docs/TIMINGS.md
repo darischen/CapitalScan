@@ -962,6 +962,14 @@ rewrites that made the bloat.
 
 The Pi's SD card runs `events` about 7x slower than `wivie`'s SSD.
 
+## `cscan vendor-audit` (ADR 216)
+
+**The 2026-12-08 hand audit on `wivie`: 7 minutes of fetching, 40 seconds
+of comparison** for 1,462 tickers, 6,360,510 vendor rows (OPERATIONS). Six
+tickers through the command on the workstation, 2026-12-09: 9.2 s
+end to end. The scheduled slot is the first Sunday of each month at 03:00
+PT.
+
 ## `cscan backup` (ADR 206)
 
 **On `wivie`, 2026-11-04: 1m20s**, the first run, started by hand at 03:24

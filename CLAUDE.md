@@ -36,7 +36,7 @@ adding it to both lists instead, and builds after you merge and pull. →
 
 ## Before writing any code
 
-Read `docs/DECISIONS.md`. It holds 215 ADRs. They are decisions, not suggestions.
+Read `docs/DECISIONS.md`. It holds 216 ADRs. They are decisions, not suggestions.
 
 **An entry in `BACKLOG.md` can be older than the ADR it describes.** On
 2026-09-10 a backlog item read "ADR 179 is decided but not built" two days
@@ -480,6 +480,13 @@ while another job runs (ADR 060), and its unit retries hourly. → `OPERATIONS.m
 `wivie`'s key for it reaches that folder only, through
 `scripts/pi/capitalscan-backup-gate`; Regicide's key and gate are separate. A
 week of dailies and four weeks of Sundays. Restore by hand. → `OPERATIONS.md`
+
+**`vendor-audit` checks every stored daily close against Yahoo on the first
+Sunday of each month** (since 2026-12-09, ADR 216), 03:00 PT on `wivie`,
+under the nightly lock. Report only: `reports/vendor_audit/<date>.md`, a
+`runs` row, and a notification when a finding needs a look. It never writes
+`bars`. EMBJ and LBRDA sit under "Yahoo's side" by design: the stored rows
+are right and Yahoo's are not (owner, 2026-12-09). → `OPERATIONS.md`
 
 **A company keeps one symbol** (ADR 207). When a ticker changes symbol, the new
 one carries the history and the old one retires: inactive, delisted at its

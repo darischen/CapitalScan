@@ -4616,6 +4616,39 @@ def monthly() -> None:
     console.print(f"monthly: re-stamped events from {as_of} to {today}")
 
 
+@app.command(name="vendor-audit")
+def vendor_audit(
+    tickers: Optional[str] = typer.Option(
+        None, help="Comma-separated tickers. Default: every ticker with daily bars."
+    ),
+    notify: bool = typer.Option(
+        True, "--notify/--no-notify", help="Notify when a span needs a look."
+    ),
+) -> None:
+    """Compare every stored daily close with Yahoo's current series (ADR 216).
+
+    Report only: one `runs` row and `reports/vendor_audit/<date>.md`, never
+    a `bars` write. About 8 minutes on `wivie`. The monthly timer runs it
+    under the nightly lock, and a hand run should too:
+
+        flock reports/nightly/nightly.lock .venv/bin/cscan vendor-audit --no-notify
+
+    A finding is not a failure. Exit 1 means the vendor answered too few
+    closes (a degraded day), and the unit retries an hour later.
+    """
+    from capitalscan.jobs import db_io
+    from capitalscan.jobs import vendor_audit as audit_job
+
+    only = [t.strip().upper() for t in tickers.split(",") if t.strip()] if tickers else None
+    try:
+        audit_job.run_vendor_audit(
+            db_io.get_engine(), _today(), tickers=only, send=notify, echo=console.print
+        )
+    except audit_job.VendorDegraded as exc:
+        console.print(f"[red]vendor-audit[/red]: {exc}")
+        raise typer.Exit(code=1) from exc
+
+
 @app.command(name="resume-check")
 def resume_check(
     job: str = typer.Argument(..., help="nightly, premarket, weekly, or monthly"),

@@ -274,6 +274,7 @@ with a fifth promotion check and a kill criterion of its own fixed in advance.
 | 213 | A live prediction whose event another prediction owns is scored through its slot | **Decided 2026-12-02 (owner).** Leaves ADR 195 and 210 standing. A live row adopted with no event, whose event research wrote and scored later, cannot link (one event, one prediction) and was never scored: 489 on 2026-11-29. `forward_log_slot_links` records the live row, the event its slot names, and the later prediction on that event; `outcomes` resolves the live row through it; readers that measure the model skip the later row (`NOT_SUPERSEDED`), because the first score is the record. Migration `b5d2f8e41a97`. No `config_hash` move |
 | 214 | The holdout placebo runs inside the holdout, floored at validate's factor | **Decided 2026-12-03 (owner).** Lifts the holdout refusal ADR 209 left in `run_cell_stats`. The one holdout run measures its own placebo on holdout bars, from the first bar after `validate_end` to the last whose forward window closes, and takes max(that factor, 1.1811), validate's pooled factor pinned as `VarianceParams.holdout_inflation_floor` before any holdout bar entered a placebo. The run needs `--spend-holdout`, always writes, refuses when `cell_stats` holds holdout rows for the hash, and reports pooled rows only. No migration. No `config_hash` move |
 | 215 | Research records every event delete, and the sync prunes emptied slots from that record | **Decided 2026-12-06 (owner).** Amends ADR 137's prune paragraph without loosening it. A statement-level `AFTER DELETE` trigger on `events` writes the slot key and type of each deleted live-generation `next_open`/`touch` row to `events_deleted`; `prune_serving` reads it on the same line as `modified_at`, and a slot research holds no type in loses every serving row the existing guards allow. 36,621 serving-only rows on 2026-12-06, in 36,300 emptied slots and 317 changed ones, are recorded once by a reviewed one-shot. Migration `c7e4a2d91b58`. No `config_hash` move |
+| 216 | A monthly audit compares every stored daily close with Yahoo's, and reports only | **Decided 2026-12-09 (owner).** `cscan vendor-audit`, the first Sunday of each month at 03:00 PT on `wivie`, under the nightly lock. Where Yahoo has rows: spans named by the splits after them, flagged when the stored rows lack a split and listed when Yahoo does (EMBJ, LBRDA). Where it has none: one-day steps the size of a later split (MSGS, AVB). A report, a `runs` row and a notification; never a `bars` write. No migration. No `config_hash` move |
 
 ---
 
@@ -11598,3 +11599,30 @@ About 40,000 of them came from one night: the 2026-12-02 `add-ticker` rebuilds o
 **Retention.** None yet. A rebuild records about 40,000 rows and a week's superseded-slot drops a few thousand. Revisit if the table passes a few million rows.
 
 Migration `c7e4a2d91b58`. Tests: `test_sync_prune.py`, `test_events_deleted_migration.py`. Checked against a scratch database on `wivie` 2026-12-06: the trigger recorded only the live generation's shipped kinds, an emptied slot reached the delete with a NULL type, and the delete kept the poller's rows.
+
+## 216. A monthly audit compares every stored daily close with Yahoo's, and reports only
+
+Status: Decided 2026-12-09 (owner). No migration. No `config_hash` move.
+
+**The finding.** On 2026-12-08 a hand audit compared every stored daily close with Yahoo's current series (OPERATIONS, "Every stored daily close checked against Yahoo"). Three histories sat on two price scales: SITM, MSGS and AVB. Nothing in the pipeline looks further back than 120 days after an ex-date (`split_quarantine`, `reconcile_daily_splits`) or at more than the two bars beside one, and AVB's seam had sat in `bars` since an 08-27 fetch. On the proposal to run the audit monthly, the owner said: "yahoo comparison makes sense, i like that."
+
+**What found what.** The comparison alone found neither MSGS nor AVB: Yahoo keeps no MSGS history before 2026-07-17 and one row of AVB's. A second step found both, one-day moves in the rows Yahoo does not serve checked against recorded split ratios. On the workstation's copy from before the repair, `cscan vendor-audit` on six tickers flagged exactly the three: SITM as a span (1,769 rows at 3.0000), AVB and MSGS as seams on 07-17 (steps 2.8361 and 1.2963, volume steps 2.35 and 1.33).
+
+**Decision.**
+
+1. `cscan vendor-audit` fetches Yahoo's full daily series for every ticker with a daily bar, active or retired, in batches of 100 from each batch's earliest stored bar to today. A window ending today bypasses the fetch cache both ways (ADR 202).
+2. **Where Yahoo has a row, it compares closes.** A run of days at a steady ratio more than 1% off 1.0 is a span, and the splits after it name the side. Stored/Yahoo = R, their product: the stored rows lack them, and the span needs a look. 1/R: Yahoo lacks them, and the span is listed, never flagged. That is EMBJ and LBRDA, which the owner left as they are on 2026-12-09 because the stored rows are the correct ones. Anything else is unexplained, flagged from two days.
+3. **Where Yahoo has no row for a step's earlier day, it looks for seams.** A one-day step within 0.05 in log of the running product of the splits after that day is a seam, flagged with the volume step beside it. Products under 0.14 in log, about a 15% split, are never matched: a real day's move covers them.
+4. **Report only.** One `runs` row (`job = 'vendor_audit'`), `reports/vendor_audit/<date>.md` with CSVs of the spans and seams, and one notification through the configured channels (ADR 054) when anything needs a look. It never writes `bars`. Two of the three tickers more than 1% off on 2026-12-08 were Yahoo's error, so a repair toward the vendor would break a correct history. A repair stays a reviewed hand step with a ledger row (OPERATIONS).
+5. A whole-universe run with under 95% of stored closes answered fails as a degraded vendor day (exit 1) and writes no report. The unit retries hourly, four starts a day. A run on named tickers skips the floor, since one delisted name sinks a short list.
+6. `capitalscan-vendor-audit.timer` on `wivie`: the first Sunday of each month at 03:00 PT, under `nightly.lock`, waiting up to 6 h for a running job. Nothing else runs then, and on a weekend the Pi's poller is not fetching from Yahoo on the same connection.
+
+**Options weighed.**
+
+1. **A step in `cscan monthly`.** Rejected: that unit retries hourly for three days so a quarter is evaluated despite a running backtest (ADR 060), and a Yahoo outage would tie the two together.
+2. **A seam check at every recorded ex-date.** Rejected: 15 of 721 decidable ex-dates read as unadjusted, every one a spin-off or odd ratio Yahoo shares.
+3. **Every stored move of 25% or more against any recorded split.** Rejected: it matched 143, mostly 2008 and 2020 crash days. Requiring the split after the step and Yahoo's absence left MSGS and AVB.
+
+**What it does not see.** A split neither side applied where Yahoo serves the rows, because the two series then agree. `split_quarantine` covers that case for 120 days after an ex-date. After that, `add-ticker` on a ticker Yahoo serves unadjusted (EMBJ, LBRDA) would write the vendor's scale back, and the only sign would be the ticker leaving the report's Yahoo's-side list (BACKLOG).
+
+Tests: `test_vendor_audit_core.py` (every ratio from the real cases), `test_vendor_audit_job.py` (read-only queries, one `runs` row, the report, notification only on a finding, the degraded-day failure, the unit under the lock).

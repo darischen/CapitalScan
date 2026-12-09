@@ -2713,6 +2713,44 @@ back-adjusting an active ticker by hand, write the ledger row with the hand
 repair named in its payload, or the nightly holds the ticker back until the
 split is 120 days old. MSGS already had one from 11-23.
 
+## The monthly vendor audit (since 2026-12-09, ADR 216)
+
+**What runs.** `capitalscan-vendor-audit.timer` on `wivie`, the first
+Sunday of each month at 03:00 PT, runs `cscan vendor-audit` under
+`nightly.lock`. It writes `reports/vendor_audit/<date>.md`, with
+`<date>-spans.csv` and `<date>-seams.csv` beside it, and one `runs` row
+(`job = 'vendor_audit'`) whose `notes` lead with what needs a look. It
+sends one notification through the configured channels when anything does.
+It writes nothing else.
+
+**Reading the report, top down.**
+
+- **Spans that need a look.** Either stored rows that lack a split, which
+  the 2026-12-08 repair above fixes (divide prices before the seam by the
+  ratio, multiply daily volume, write the ledger row), or an unexplained
+  difference of two days or more. A symbol reused by another company, as
+  CSRA's is, reads as unexplained.
+- **Seams in rows Yahoo does not serve.** A one-day step the size of a
+  split recorded on or after it. The volume should step by about the same
+  factor (MSGS 1.33 against 1.328). A real crash on a ticker with a later
+  split can read the same way, so check the news and the hourly bars
+  before repairing.
+- **Yahoo's side.** No action. EMBJ and LBRDA since 2026-12-08, left as
+  they are by the owner. If either leaves this list, someone re-fetched it
+  onto Yahoo's unadjusted scale: check its closes across the ex-date.
+- **One-day differences** and **Not served by Yahoo** are information.
+  Yahoo drops a delisted ticker's history over time, and those rows then
+  fall to the seam check.
+
+**Run it by hand** on `wivie`, under the lock:
+`flock reports/nightly/nightly.lock .venv/bin/cscan vendor-audit --no-notify`.
+`--tickers A,B` audits a few names and skips the 95% coverage floor, which
+one delisted name breaks: AVB and MSGS took six tickers to 67%.
+
+**Exit 1 means a degraded vendor day**, never a finding: Yahoo answered
+under 95% of stored closes, so no report was written. The unit retries an
+hour later, four starts a day.
+
 ## The premarket sync sat in the events prune for four hours (2026-11-23)
 
 **What happened.** The 05:30 PT premarket ran every step `ok` through
