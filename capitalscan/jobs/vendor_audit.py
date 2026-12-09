@@ -25,7 +25,7 @@ poller is not fetching from Yahoo on the same connection.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from datetime import date, datetime
 from pathlib import Path
 
@@ -36,6 +36,8 @@ from sqlalchemy.engine import Engine
 from capitalscan.core.config import DEFAULT_VENDOR_AUDIT, VendorAuditParams
 from capitalscan.core.vendor_audit import (
     VENDOR,
+    Seam,
+    Span,
     Split,
     TickerAudit,
     audit_ticker,
@@ -51,6 +53,11 @@ from capitalscan.jobs.fetch import yahoo
 
 JOB = "vendor_audit"
 REPORT_DIR = Path("reports") / "vendor_audit"
+# Named, so a month with nothing in a section still writes the header: the
+# first full run (2026-12-09) found no seams and wrote a one-byte file
+# `pd.read_csv` refuses.
+SPAN_COLUMNS = [f.name for f in fields(Span)] + ["reading"]
+SEAM_COLUMNS = [f.name for f in fields(Seam)] + ["reading"]
 
 # Every ticker with a daily bar, active or retired: AVB was retired when
 # its seam was found. Daily bars are stamped at the session's midnight UTC
@@ -162,9 +169,13 @@ def write_report(
     path = report_dir / f"{as_of.isoformat()}.md"
     path.write_text(render_report(audits, as_of, params), encoding="utf-8")
     spans = [{**asdict(s), "reading": reading(s)} for a in audits for s in a.spans]
-    pd.DataFrame(spans).to_csv(report_dir / f"{as_of.isoformat()}-spans.csv", index=False)
+    pd.DataFrame(spans, columns=SPAN_COLUMNS).to_csv(
+        report_dir / f"{as_of.isoformat()}-spans.csv", index=False
+    )
     seams = [{**asdict(m), "reading": seam_reading(m)} for a in audits for m in a.seams]
-    pd.DataFrame(seams).to_csv(report_dir / f"{as_of.isoformat()}-seams.csv", index=False)
+    pd.DataFrame(seams, columns=SEAM_COLUMNS).to_csv(
+        report_dir / f"{as_of.isoformat()}-seams.csv", index=False
+    )
     return path
 
 
