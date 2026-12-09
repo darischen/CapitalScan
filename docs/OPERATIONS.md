@@ -2447,6 +2447,23 @@ still reads 11 GB. The site answered 200 in 0.7 s afterwards. The Pi
 grew 0.7 GB of dead space in the 19 days since the first run, against
 4.6 GB on `wivie`.
 
+**No scheduled `VACUUM` or `VACUUM FULL` (owner, 2026-12-08).** The
+bloat on `wivie` comes from the weekly finalize, which rewrites
+`cofire_count` on every event of a rebuilt ticker's groups in one
+statement: 5,893,689 rows on 2026-11-28 and 6,080,143 on 12-05, against
+409,116 on 11-22. Autovacuum already cleans up right after it. Its log
+(`/var/log/postgresql`) has it starting seconds after finalize ended:
+on 11-28 it scanned all of `events` in 12m17s and removed 742,430 dead
+rows; on 12-05 it ran 10m56s and removed 2,216,378. A scheduled `VACUUM`
+would repeat that work. A weekly `VACUUM FULL` would hand back about 4.6 GB
+that the next rebuild week takes again, since Postgres reuses the free
+space inside a table first. Each run would also lock `events` for 8 minutes
+on `wivie`, and on the Pi for about 56 minutes, during which the site
+waits. So run `VACUUM FULL` by hand after an unusual one-off rewrite, as on
+11-18 and 12-07. Research `events` keeps the default 20% trigger, which
+fires within seconds of each finalize. CLAUDE.md said it had an absolute
+threshold until this date.
+
 **Docker Desktop's disk file does not shrink on its own.** On the
 workstation, `docker_data.vhdx` is not sparse, so the space freed inside
 the container stays allocated on Windows, and `VACUUM FULL` grows the file
@@ -2463,6 +2480,9 @@ while it writes the new copies (78.6 GB to 94.2 GB). To reclaim it:
 
 Done 2026-11-18 after dropping `capitalscan_ws_old`: 94.2 GB down to
 48.5 GB, holding `capitalscan` (22 GB) and `capitalscan_hist` (16 GB).
+Again 2026-12-08, after dropping the fourth refresh's `capitalscan_ws_old`
+once SITM was settled: 79.7 GB down to 48.5 GB. The `Start-Process -Verb
+RunAs` launch of `diskpart /s` raised one UAC prompt.
 
 ## Restoring from the Pi backup (ADR 206)
 
@@ -2601,7 +2621,97 @@ pre-2026-07-17 rows divided by 1.328 by hand (BACKLOG).
 serving. Then `fwd_ret_1d` on event 367440418 set back to NULL by hand.
 Left for the owner: prediction 1882834 and its event 389590933, which
 stays because the prediction references it (ADR 210's EMBJ case), and the
-cosmetic rows the weekly of 2026-12-12 re-prices.
+cosmetic rows the weekly of 2026-12-12 re-prices. All settled the same
+evening; see the next section.
+
+## Every stored daily close checked against Yahoo (2026-12-08)
+
+**Why.** SITM and MSGS each held a history on two price scales, and nothing
+in the pipeline compares stored history with the vendor's whole series. The
+owner asked for every case, not those two.
+
+**How.** Read-only, on `wivie`, 19:31 to 19:38 PT: `yahoo.fetch_bars_daily`
+for all 1,462 tickers with daily bars, in batches of 100, from each batch's
+earliest stored bar to today. An end date of today bypasses the fetch cache
+(ADR 202), so `data/cache` was neither read nor written. Yahoo returned
+1,457 tickers and 6,360,510 rows. Each stored close was then divided by
+Yahoo's close for the same session. Both are split-adjusted closes, so a
+sound history reads 1.0000 on every session, and a run of sessions at one
+ratio off 1.0 is a history on two scales. The scripts and the fetched
+parquet are in `~/split_scan` on `wivie`.
+
+| 6,116,573 stored daily rows | rows |
+|---|---|
+| within 0.3% of Yahoo | 6,028,621 |
+| 0.3% to 1% off | 1 |
+| more than 1% off | 8,532 |
+| no Yahoo row for that session | 79,419 |
+
+- **More than 1% off: three tickers.** EMBJ (5,850 rows at 0.2500, 2003 to
+  2026-11-13) and LBRDA (2,681 rows at 0.9372, 2014 to 2025-07-03) are on
+  the vendor's side: Yahoo now serves EMBJ's 4-for-1 of 2026-11-16 and
+  LBRDA's 1.067 of 2025-07 unadjusted (EMBJ 78.73 on 11-13, then 18.90),
+  and `bars` holds both adjusted (19.68 on 11-13, 18.77 on 11-16), which is
+  correct. The third is AVB's one row, the only session Yahoo still serves
+  for it.
+- **No Yahoo row: 25 tickers**, not counting one session each on CBSH and
+  EMBJ. Nineteen are delisted names Yahoo keeps as a stub or not at all,
+  AVB among them. AES, TECH, VAL and BNT stopped trading between
+  11-30 and 12-04 and are still active; CSRA holds two companies (BACKLOG,
+  both). MSGS's vendor series starts 2026-07-17. For these, every one-day
+  move of 12% or more since 2025 was compared with the ticker's recorded
+  split ratios and with its volume change. Two matched a ratio, with volume
+  moving by the same factor: MSGS and AVB, both on 2026-07-17. The rest
+  moved on news, volume up to 31x.
+- **Hourly, as a second check.** Across 424,809 ticker-sessions, the
+  hourly session high sat over 15% from the daily high on 35. SBNY and
+  `^VIX` hold 32 of them, vendor noise on a defunct bank and an index. The
+  other three are SITM's 2026-11-27 and one bad bar each on FTNT 2025-08-07
+  and SWKS 2025-02-06 (BACKLOG).
+
+**Three split cases, all repaired.**
+
+| ticker | rows | split | how | what it did |
+|---|---|---|---|---|
+| MSGS | 2,720 daily before 2026-07-17 | 1.328, ex 2026-10-27 | the 11-23 re-fetch got 90 of 2,811 rows | fake 23% fall on 07-17, and indicators from 07-17 to 11-23 still on the old scale, so the close sat below the bands on nearly every bar: 100 events in August, 28 after |
+| AVB | 5,222 daily and 3,389 hourly before 2026-07-17 | 2.793, ex 2026-08-17 | an 08-27 fetch rewrote 07-17 onward and nothing older, though `refetch_history_for_new_splits` calls AVB "repaired by hand" | fake 65% fall on 07-17; market cap $87.4B at 2024-12-31 for a real $31.3B |
+| SITM | 1 hourly bar, 2026-11-27 12:30 ET | 3, ex 2026-12-07 | the 12-08 re-fetch did not return the half day's last bar, and `hourly_split_repair` left the day (high read 3.0, low 1.0) | 415.99 against a daily high of 138.66, read by the backtest and paths |
+
+**Repair, 19:51 to 20:11 PT, under the nightly lock.** One transaction,
+`runs.job = 'split_seam_repair'`: prices before 2026-07-17 divided by the
+ratio and daily volume multiplied, as `back_adjust_daily` does, with hourly
+volume left as `hourly_split_repair` leaves it; SITM's bar divided by 3.
+Each ticker got a `bar_rejects` row, rule `split_seam_hand_repaired`, with
+the ratio, row counts and cause. Then `cscan add-ticker MSGS,SITM --ship`,
+which also put back SITM's display history now that the rebuild runs at the
+weekly's scope: 984 events per entry kind from 2019-12-23, against 154
+`next_open` rows after the first repair. AVB is delisted, so it was rebuilt
+without `add-ticker`, which would have re-fetched Yahoo's one AVB row: a
+script ran `_rebuild_history` and `run_ticker_sync`. The harness passed and
+24 events that only the seam produced were deleted.
+
+**Verified afterwards.** No 2026 move in MSGS or AVB matches a split ratio.
+Their closes sit a median 1% to 5% from the 20-day mean in every month, and
+their hourly bars agree with the daily range on every session. AVB's market
+cap reads $31.3B at 2024-12-31 and $26.8B at 2026-06-30; MSGS's 2026-09-30
+reads $9.8B, down from an inflated $13.0B. Serving holds the repaired rows.
+
+**Forward log (ADR 210).** Excluded with `split_corrupt_bars`: 1882834
+(SITM, in population); MSGS 925431, 1778107, 1806990 and 1891800, scored
+on or after the 10-27 ex-date; and AVB 32317, 70934, 32318, 70935, 32319
+and 70936, scored 08-17 to 08-19. The ten MSGS and AVB rows are cosmetic
+and unresolved, like SNDK's four in the precedent. MSGS's 37 earlier
+predictions were scored on a single-scale history and stay.
+`forward_log_exclusions` holds 61 rows; the next nightly's sync carries
+them to serving.
+
+**A hand repair now needs a ledger row.** `split_quarantine` holds a
+ticker whose split of the last 120 days has no `split_history_refetched`
+row, and a vendor that serves a short history never completes that
+re-fetch: AVB's rebuild script printed exactly that hold. After
+back-adjusting an active ticker by hand, write the ledger row with the hand
+repair named in its payload, or the nightly holds the ticker back until the
+split is 120 days old. MSGS already had one from 11-23.
 
 ## The premarket sync sat in the events prune for four hours (2026-11-23)
 

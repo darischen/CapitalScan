@@ -62,7 +62,10 @@ pull to "keep it in sync" is the mistake.
 
 ## Open
 
-### SITM's false 12-07 signal is still in the forward log (owner decision, found 2026-12-08)
+### ~~SITM's false 12-07 signal is still in the forward log~~ EXCLUDED 2026-12-08 (owner)
+
+Done on `wivie` at 19:29 PT: `cscan outcomes-exclude 1882834 --reason
+split_corrupt_bars`. Event 389590933 stays. Original entry:
 
 Prediction 1882834 (`bb_lower_touch`, `touch`, `p_touch_3` 0.885,
 in-population) was scored on 2026-12-07 on an event the unadjusted SITM
@@ -75,7 +78,14 @@ prediction references it, as EMBJ's and SNDK's did. The 25 cosmetic SITM
 outcomes resolved in the broken window match the pre-break `fwd_ret_5d`
 exactly and need nothing.
 
-### MSGS holds a fake 23% fall on 2026-07-17 (found 2026-12-08)
+### ~~MSGS holds a fake 23% fall on 2026-07-17~~ REPAIRED 2026-12-08, with AVB
+
+Repaired by hand with AVB, the same seam found by the audit of every stored
+close against Yahoo (OPERATIONS, "Every stored daily close checked against
+Yahoo"). Two corrections to the entry below: the audit row is rule
+`split_seam_hand_repaired`, and MSGS has 41 predictions, all cosmetic, of
+which the 4 dated on or after the 10-27 ex-date were excluded. Original
+entry:
 
 The 2026-11-23 split re-fetch (1.328, ex 2026-10-27) wrote 90 adjusted rows
 from 2026-07-17 over 2,811 unadjusted ones, because Yahoo's MSGS series
@@ -93,6 +103,59 @@ add-ticker` re-fetches a whole history through `run_bars_daily` and upserts
 whatever comes back, so a repair run on a degraded vendor day could splice
 two scales the way MSGS's did. `split_quarantine` stops the rebuild when the
 ex-date pair reads unadjusted, not when the splice sits elsewhere.
+
+**A second way the same command can damage a good history (found
+2026-12-08).** Yahoo now serves EMBJ's 4-for-1 of 2026-11-16 unadjusted
+(78.73 on 11-13, 18.90 on 11-17) and LBRDA's 1.067 of 2025-07 unadjusted;
+`bars` holds both adjusted, correctly. `add-ticker EMBJ` would write the
+vendor's unadjusted closes back over twenty years. Inside 120 days of the
+ex-date `reconcile_daily_splits` re-adjusts them, because every row is fresh
+from that run; after 2027-03-16 nothing would. Do not run `add-ticker` on a
+ticker the vendor serves unadjusted without checking its closes across the
+ex-date afterwards.
+
+### `bars` holds two companies under CSRA (found 2026-12-08)
+
+CSRA Inc. traded 2015-11-16 to 2018-04-03, when General Dynamics bought it.
+From 2026-08-12 the nightly has stored a different security under the same
+symbol: about $25, on 100 to 74,700 shares a day. `tickers` has it active
+with no `delisted_on`, so the reused-symbol guard (the FB and PCLN case) did
+not apply, and the 200-day indicators bridge an eight-year gap between the
+two. Yahoo's CSRA starts 2026-08-12. Owner decision: retire the old history
+or the new listing.
+
+### AES, TECH, VAL and BNT stopped trading and are still active (found 2026-12-08)
+
+Their last bars are 12-04, 12-01, 11-30 and 12-02, and Yahoo now serves one
+or two rows for each, the same sign as the ten retired on 2026-11-17. AES's
+12-01 bar (15.04, 74,496,917 shares) repeats on 12-03 and 12-04 with the
+same volume, and the 12-08 nightly rewrote the 12-04 copy. The stale-ticker
+report names them after 10 sessions, about 12-15 to 12-18. Retire by hand
+then, as in "Ten tickers stopped trading and stayed active" below, and drop
+AES's two repeated bars.
+
+### `hourly_split_repair` cannot fix a day that mixes two scales (found 2026-12-08)
+
+It matches a whole day: the session's high and low must name the same
+factor. SITM's half day of 2026-11-27 had three bars from the 12-08
+re-fetch (adjusted) and one the re-fetch did not return (12:30 ET,
+unadjusted), so its high read 3.0 and its low 1.0, and the day was left as
+stored. Repaired by hand 2026-12-08. A per-run-id or containment match would
+catch it. Two other days have one hourly bar far above the daily range,
+FTNT 2025-08-07 (12:30 ET, high 96.58 against a daily high of 75.35) and
+SWKS 2025-02-06 (14:30 ET, 87.08 against 67.30). Both are gap-down sessions,
+and each bad high equals the prior session's close exactly: a stale vendor
+print, not a split. Left as stored, since no factor explains them, but the
+backtest reads them when it orders that day's exits.
+
+### Run the vendor audit on a schedule (proposed 2026-12-08)
+
+The 2026-12-08 audit compared every stored daily close with Yahoo's full
+series in 7 minutes of fetching and 40 seconds of comparison, read-only. It
+found AVB's seam, which had sat in `bars` in some form since the 2026-08-17
+split, and a monthly run would have found it in September. It would fit
+`monthly` or the first weekly of a month, reporting spans whose ratio holds
+off 1.0, with the known vendor-side cases (EMBJ, LBRDA) listed.
 
 ### Check the 2026-12-05 weekly against ADR 211 (due 2026-12-05)
 
