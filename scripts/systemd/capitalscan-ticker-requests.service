@@ -12,8 +12,10 @@ Type=oneshot
 User={{USER}}
 WorkingDirectory={{REPO}}
 ExecStart=/usr/bin/flock -n -E 0 {{REPO}}/reports/nightly/nightly.lock {{REPO}}/.venv/bin/cscan ticker-requests
-# add-ticker stops itself at one hour; two requests per tick.
-RuntimeMaxSec=2h
+# add-ticker stops itself at one hour; two requests per tick. A oneshot is
+# capped by TimeoutStartSec: systemd 257 ignores RuntimeMaxSec for this type,
+# and this line read RuntimeMaxSec=2h, uncapped, until 2026-12-09.
+TimeoutStartSec=2h
 StandardOutput=journal
 StandardError=journal
 SyslogIdentifier=capscan-ticker-requests
