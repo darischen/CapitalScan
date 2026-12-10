@@ -95,3 +95,21 @@ class TestPowerShellMirror:
         assert m
         assert int(m.group(1)) > _nightly_runtime_cap_sec()
         assert "exit 1" in ps1.split("$nightlyLockPath after", 1)[1].split("}", 1)[0]
+
+
+class TestOneshotUnitsAreCapped:
+    def test_a_oneshot_unit_caps_its_run_with_timeoutstartsec(self):
+        # systemd 257 on `wivie` ignores RuntimeMaxSec= for Type=oneshot
+        # (`systemd-analyze verify`, 2026-12-09). ticker-requests carried
+        # RuntimeMaxSec=2h and ran uncapped while holding nightly.lock, and a
+        # held lock makes the nightly and premarket skip.
+        oneshots = [
+            p
+            for p in sorted((REPO / "scripts" / "systemd").glob("*.service"))
+            if "Type=oneshot" in p.read_text()
+        ]
+        assert any(p.name == "capitalscan-ticker-requests.service" for p in oneshots)
+        for p in oneshots:
+            unit = p.read_text()
+            assert not re.search(r"^RuntimeMaxSec=", unit, re.M), p.name
+            assert re.search(r"^TimeoutStartSec=\S+$", unit, re.M), p.name
