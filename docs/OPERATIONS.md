@@ -2081,6 +2081,66 @@ had deleted since the third run, 2,493 of them SITM's, which is how the
 split re-fetch failure below was found. Read a step 6 failure as a question
 about `wivie` before treating it as workstation-only data.
 
+**Fifth run, 2026-12-13** (bars 2026-12-07 to 2026-12-11), the last by hand:
+step 1 found only three `vendor_audit` runs from the 2026-12-09 six-ticker
+test, dropped with the old copy. Dump 4m11s (4.1 GB), copy 28m35s, restore
+7m58s with six `transaction_timeout` errors, `VACUUM` 38 s, about 41 minutes
+in all. Step 4: all 35 tables, 8 sequences and 111 schema objects identical
+to `wivie`'s, no table in the old copy with more rows. **The copy crosses
+the internet**: the workstation is in San Jose and reaches `wivie` in
+Cerritos through `wivie`'s Tailscale subnet route, so 2.4 MB/s, about 20
+Mbit/s, is Cerritos's upload, not either SSD and not the LAN.
+
+## The automated workstation refresh (since 2026-12-13, ADR 217)
+
+**What runs.** Task Scheduler's `CapitalScan ws-refresh` starts
+`scripts\run_ws_refresh.ps1` at logon (after five minutes) and every two
+hours. That runs `cscan ws-refresh run`, which reads
+`reports\ws_refresh\state.json` and either exits in seconds or does the
+week's refresh: once `wivie`'s weekly for the week (Saturday 00:00 PT) shows
+`ok` or `failed` in `scheduled_runs`, or 36 hours into the week if it never
+does. Install or reinstall with `scripts\install_ws_refresh.ps1`, never
+`install_schedule.ps1`, which re-registers the disabled nightly.
+
+**The steps,** each written to the state file when it finishes:
+
+| step | where | on a kill or restart |
+|---|---|---|
+| dump | `wivie`, under `nightly.lock`, `cscan ws-refresh source` | redone unless `~/dumps/ws-refresh-<week>/manifest.json` exists |
+| copy | ssh, one `tail -c +N` per file into `~\dumps\ws-refresh-<week>` | resumes each file at its byte; every file's md5 checked |
+| restore | `pg_restore` 18 into `capitalscan_refresh` | starts over into a fresh database |
+| verify | exact counts against the dump's own snapshot | a mismatch goes back to restore |
+| compare | old copy against new: tables, generations, `runs` | redone |
+| vacuum | `VACUUM (PARALLEL 0, ANALYZE)` | redone |
+| swap | two renames, the config-hash GUC | reads which databases exist first |
+| grants | `capscan_ro`'s grants | redone |
+| finish | drop or keep the old copy, delete both dumps | redone |
+
+**Reading it.** `cscan ws-refresh status` names the run in flight, the last
+week done, attention files and kept backups. `reports\ws_refresh\` holds
+`<date>.log` per run, `triggers.log` (one line per start, including the
+idle ones), `history.jsonl` (one line per finished run or resolve) and
+`scheduler.log` (the wrapper's console).
+
+**A deferral is not a failure.** `wivie`'s lock held by a job, or a
+connection on the research database at the swap, ends the start with exit 0
+and the next start retries. Close a `psql` or MCP session left open on
+`capitalscan` and the swap goes through within two hours.
+
+**An attention file.** `reports\ws_refresh\attention\<date>.md` appears when
+the old copy held data `wivie`'s lacks, or `<date>-stuck.md` when one step
+failed three starts running. For the first, the old copy is kept as
+`capitalscan_pre_refresh_<date>`, and a headless Claude Code run has already
+written its reading under "## Review", from read-only queries through
+`cscan ws-refresh query`. Export what is worth keeping from the backup, then
+`cscan ws-refresh resolve <date>` drops it and files the note under
+`resolved\`. Every Claude Code session in the project lists unresolved
+files at start (`.claude/settings.json`).
+
+**By hand.** `cscan ws-refresh run --force` runs a refresh now even if the
+week has one. `--stop-at <step>`, `copy:<n>` or `swap:<n>` stops a run where
+a kill would, for testing the resume.
+
 ## The nightly ticker refresh blanked `tickers` metadata (2026-09-01 to 2026-10-15)
 
 **Symptom.** Found comparing the old workstation copy against a refresh:

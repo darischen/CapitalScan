@@ -36,7 +36,7 @@ adding it to both lists instead, and builds after you merge and pull. →
 
 ## Before writing any code
 
-Read `docs/DECISIONS.md`. It holds 216 ADRs. They are decisions, not suggestions.
+Read `docs/DECISIONS.md`. It holds 217 ADRs. They are decisions, not suggestions.
 
 **An entry in `BACKLOG.md` can be older than the ADR it describes.** On
 2026-09-10 a backlog item read "ADR 179 is decided but not built" two days
@@ -84,6 +84,8 @@ All three addresses are DHCP-reserved. **The app is also public** at `https://ca
 **Versions differ deliberately and must not be "fixed"** (ADR 164). A dump taken on `wivie` **does** restore onto the container when `pg_restore` 18 does the restore: the only errors are the harmless `SET transaction_timeout` lines 16 does not know. Measured 2026-10-15, all 30 tables row for row. This line said the reverse until then. The workstation's database is a fork, not a replica, and its `events.id` diverges from `wivie`'s; refresh it rather than copy rows between them. → `OPERATIONS.md`, "Refreshing the workstation from `wivie`"
 
 **Refresh the workstation copy before any heavy research run** (backtest, sweep, ablation arm, rebuild). Nothing feeds it after the cutover, so it falls behind by a day per nightly: on 2026-10-14 it was five weeks stale at bars of 2026-09-09, and every arm run there measured a market that had moved on. Check `SELECT max(ts) FROM bars WHERE interval='1d'` against `wivie` first; if they differ, run the refresh (~35 min, mostly the copy) before starting. Export workstation-only generations first, per the procedure.
+
+**The refresh runs itself once a week since 2026-12-13** (ADR 217): Task Scheduler's `CapitalScan ws-refresh` starts `cscan ws-refresh run` at logon and every two hours, and the first start after `wivie`'s weekly finishes copies the database over; a restart or shutdown mid-run resumes where it stopped. So the copy is at most a week behind. For anything fresher, `cscan ws-refresh run --force` does the same unattended run by hand. `cscan ws-refresh status` says where it is. **A file under `reports/ws_refresh/attention/` means the old copy held data `wivie` lacks** (an arm's generation, say): it is kept as `capitalscan_pre_refresh_<date>` until someone reads the file and runs `cscan ws-refresh resolve <date>`. Never resolve one unread. → `OPERATIONS.md`
 
 **The two places they cannot be identical**, and the only labels that carry weight below: **Docker vs native Postgres** — the container does not restart after a reboot and failed the 2026-08-30 nightly — and **Task Scheduler vs systemd**, which needs an interactive logon and records success for a failed job unless the wrapper propagates `$LASTEXITCODE`.
 
@@ -440,7 +442,7 @@ box. This table said the opposite until that evening.
 
 | machine | mechanism | state |
 |---|---|---|
-| workstation | Task Scheduler, catch-up enabled | `CapitalScan nightly` **`Disabled`** at the cutover, deliberately, so two boxes never both run nightly. `weekly`/`monthly` were never registered here. |
+| workstation | Task Scheduler, catch-up enabled | `CapitalScan nightly` **`Disabled`** at the cutover, deliberately, so two boxes never both run nightly. `weekly`/`monthly` were never registered here. `CapitalScan ws-refresh` (ADR 217) is live since 2026-12-13: it copies `wivie`'s database here weekly and runs nothing else. Install it with `scripts\install_ws_refresh.ps1`, never `install_schedule.ps1`, which re-registers the nightly. |
 | `wivie` | systemd timers, `Persistent=true` | **All three `enabled` and live** since 2026-09-10 18:09. |
 | Pi | systemd timer | `capitalscan-poller.timer`, live, fires 00:00 PT. |
 

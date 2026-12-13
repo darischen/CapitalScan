@@ -4649,6 +4649,88 @@ def vendor_audit(
         raise typer.Exit(code=1) from exc
 
 
+ws_refresh_app = typer.Typer(help="Automated workstation refresh from wivie (ADR 217)")
+app.add_typer(ws_refresh_app, name="ws-refresh")
+
+
+@ws_refresh_app.command(name="run")
+def ws_refresh_run(
+    force: bool = typer.Option(False, "--force", help="start even if not due this week"),
+    stop_at: Optional[str] = typer.Option(
+        None, "--stop-at", hidden=True, help="stop where a kill would: a step, copy:N, swap:N"
+    ),
+) -> None:
+    """One trigger: start, resume or skip the week's refresh (Task Scheduler)."""
+    from capitalscan.jobs import ws_refresh
+
+    try:
+        code = ws_refresh.run(force=force, stop_at=stop_at, echo=console.print)
+    except ws_refresh.SimulatedCrash as exc:
+        console.print(f"stopped at {exc}; run again to resume")
+        raise typer.Exit(code=9) from None
+    raise typer.Exit(code=code)
+
+
+@ws_refresh_app.command(name="status")
+def ws_refresh_status() -> None:
+    """The run in flight, the last week done, attention files, kept backups."""
+    from capitalscan.jobs import ws_refresh
+
+    for line in ws_refresh.status():
+        console.print(line)
+
+
+@ws_refresh_app.command(name="resolve")
+def ws_refresh_resolve(
+    day: str = typer.Argument(..., help="the attention file's date, YYYYMMDD"),
+    yes: bool = typer.Option(False, "--yes", help="drop without asking"),
+) -> None:
+    """Drop the backup a refresh kept and file its attention notes away."""
+    from capitalscan.jobs import ws_refresh
+
+    if not yes:
+        typer.confirm(f"Drop capitalscan_pre_refresh_{day} for good?", abort=True)
+    for line in ws_refresh.resolve(day):
+        console.print(line)
+
+
+@ws_refresh_app.command(name="source")
+def ws_refresh_source(
+    out: str = typer.Option(..., "--out", help="dump folder to create on this machine"),
+) -> None:
+    """On wivie: dump research with a manifest of exact counts (run over ssh)."""
+    from capitalscan.jobs import ws_refresh
+
+    ws_refresh.run_source(out, echo=typer.echo)
+
+
+@ws_refresh_app.command(name="weekly-status")
+def ws_refresh_weekly_status() -> None:
+    """On wivie: the latest weekly row as one line of JSON."""
+    import json
+
+    from capitalscan.jobs import ws_refresh
+
+    typer.echo(json.dumps(ws_refresh.weekly_status()))
+
+
+@ws_refresh_app.command(name="query")
+def ws_refresh_query(
+    sql: str = typer.Argument(..., help="one SELECT"),
+    db: str = typer.Option("capitalscan", "--db", help="capitalscan or a kept backup"),
+) -> None:
+    """One read-only SELECT as the read-only role, for the headless review."""
+    from capitalscan.jobs import ws_refresh
+
+    try:
+        lines = ws_refresh.query(db, sql)
+    except ValueError as exc:
+        typer.echo(f"refused: {exc}")
+        raise typer.Exit(code=2) from None
+    for line in lines:
+        typer.echo(line)
+
+
 @app.command(name="resume-check")
 def resume_check(
     job: str = typer.Argument(..., help="nightly, premarket, weekly, or monthly"),

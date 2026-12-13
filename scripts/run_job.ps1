@@ -84,8 +84,7 @@ catch {
 # nightly's own 4h cap), then holds nightly.lock for its whole run, so a
 # nightly or premarket trigger exits 0 at its own lock above.
 if ($Job -eq 'weekly') {
-    $nightlyDir = Join-Path $RepoRoot 'reports
-ightly'
+    $nightlyDir = Join-Path (Join-Path $RepoRoot 'reports') 'nightly'
     if (-not (Test-Path $nightlyDir)) { New-Item -ItemType Directory -Force $nightlyDir | Out-Null }
     $nightlyLockPath = Join-Path $nightlyDir 'nightly.lock'
     $deadline = (Get-Date).AddSeconds(16200)
