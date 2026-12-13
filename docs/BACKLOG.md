@@ -62,6 +62,52 @@ pull to "keep it in sync" is the mistake.
 
 ## Open
 
+### Capture Yahoo's 5-minute bars on `wivie` (decided 2026-12-13, ADR 218)
+
+**Why now.** Yahoo serves 5-minute bars for the last 60 days and no
+longer, so every session not captured within 60 days is gone for good. The
+finest intraday series research holds is hourly (Yahoo keeps 730 days).
+The poller checks prices every 5 minutes, but `bars_live` keeps one
+running bar per ticker per session, overwritten each check: 27,314 rows
+over 78 sessions on the Pi, 2026-12-13. Nothing stores the checks.
+
+**Sizing** (owner, 2026-12-13), at the ~208 bytes a row `bars_live`
+measures with its index:
+
+| option | rows a day | a year | |
+|---|---|---|---|
+| keep the poller's 5-minute checks, ~336 polled tickers | 26k | ~1.4 GB | gaps when the Pi misses a check |
+| **Yahoo's 5-minute bars, nightly, every active ticker** | **112k** | **~6 GB** | **chosen** |
+| Yahoo's 1-minute bars, nightly | 562k | ~29 GB | Yahoo keeps 7 days |
+
+**Decided.**
+
+- A table of its own, `bars_5m`, not rows in `bars`. Research on `wivie`
+  reads it in place.
+- `wivie` holds the only copy. `cscan sync` never ships it, `cscan backup`
+  never copies it, and the workstation refresh dumps it without its rows
+  (`--exclude-table-data=bars_5m`, ADR 217).
+- **The single-copy risk is accepted.** A session older than 60 days
+  cannot be fetched again, so a lost `wivie` disk loses every captured
+  session before the last 60 days.
+
+**What Yahoo serves, probed 2026-12-13.**
+
+- A start 59 days back works. A start 60 days back fails: "The requested
+  range must be within the last 60 days." A backfill reaches 2026-10-15,
+  41 sessions.
+- 78 bars a regular session, 09:30 to 15:55 ET, none at 16:00. The half
+  day of 2026-11-27 held 42.
+- One HTTP request per ticker, about 0.5 s for 59 days.
+- **Prices are split-adjusted through the day of the fetch.** SOXX (3:1,
+  11-05), SNDK (8:1, 11-20) and SITM (3:1, 12-07) matched the stored daily
+  highs and lows at 1.0000 on every day before the ex-date. CBSH's 1.05 of
+  12-01 left one day 1.05 high.
+- **Volume is not adjusted.** The same days' 5-minute volume summed to
+  0.30, 0.11 and 0.30 of the stored daily volume, one over each ratio.
+- Zero-volume bars are real price moves, not filler: 17 for AAPL in 41
+  sessions, none flat.
+
 ### ~~SITM's false 12-07 signal is still in the forward log~~ EXCLUDED 2026-12-08 (owner)
 
 Done on `wivie` at 19:29 PT: `cscan outcomes-exclude 1882834 --reason
