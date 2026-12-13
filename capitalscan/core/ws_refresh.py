@@ -353,6 +353,24 @@ def render_failure(run: RunState, error: str, log_path: str) -> str:
     )
 
 
+def render_stalled(hours: float, state_path: str) -> str:
+    """The attention file for a run that holds the lock without moving."""
+    return "\n".join(
+        [
+            "# Workstation refresh: a run holds the lock and has stopped moving",
+            "",
+            f"Another `cscan ws-refresh run` holds the refresh lock, and `{state_path}` "
+            f"has not changed for {hours:.1f} hours. Every scheduled start exits without "
+            "doing anything until that process ends.",
+            "",
+            "Find it with `Get-CimInstance Win32_Process -Filter \"Name='cscan.exe'\"` and end "
+            "its tree with `taskkill /F /T /PID <pid>`; the next start resumes the step it "
+            "was on. Delete this file afterwards.",
+            "",
+        ]
+    )
+
+
 def _iso(value: date | datetime | None) -> str | None:
     return value.isoformat() if value is not None else None
 

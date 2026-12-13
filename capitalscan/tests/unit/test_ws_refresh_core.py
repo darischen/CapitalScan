@@ -31,6 +31,7 @@ from capitalscan.core.ws_refresh import (
     refresh_week,
     render_attention,
     render_failure,
+    render_stalled,
     state_from_dict,
     state_to_dict,
     swap_statements,
@@ -317,3 +318,8 @@ class TestQueryRefusal:
         refusal = query_refusal(database, sql, P)
         assert refusal is not None
         assert why in refusal
+
+    def test_a_stalled_lock(self) -> None:
+        text = render_stalled(9.25, "reports/ws_refresh/state.json")
+        assert "has not changed for 9.2 hours" in text
+        assert "taskkill /F /T" in text

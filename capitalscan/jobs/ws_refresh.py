@@ -192,10 +192,18 @@ def engine_for(database: str, url: URL | None = None) -> Engine:
     )
 
 
+def with_connect_timeout(url: URL, seconds: int) -> URL:
+    """`url` with libpq's `connect_timeout`, so a probe fails in seconds."""
+    return url.update_query_dict({"connect_timeout": str(seconds)})
+
+
 @contextmanager
-def admin(url: URL | None = None) -> Iterator[Connection]:
+def admin(url: URL | None = None, connect_timeout: int | None = None) -> Iterator[Connection]:
     """An autocommit connection to `postgres`, for database-level DDL."""
-    engine = engine_for("postgres", url)
+    base = url or research_url()
+    if connect_timeout is not None:
+        base = with_connect_timeout(base, connect_timeout)
+    engine = engine_for("postgres", base)
     try:
         with engine.connect() as conn:
             yield conn.execution_options(isolation_level="AUTOCOMMIT")
@@ -584,21 +592,33 @@ def ensure_local_database(ctx: Context) -> None:
 
     def up() -> bool:
         try:
-            with admin() as conn:
+            with admin(connect_timeout=params.probe_timeout_seconds) as conn:
                 conn.execute(text("SELECT 1"))
             return True
         except OperationalError:
             return False
+
+    def docker_ok(docker: str) -> bool:
+        try:
+            probe = subprocess.run(
+                [docker, "info"],
+                capture_output=True,
+                check=False,
+                timeout=params.docker_probe_seconds,
+            )
+        except subprocess.TimeoutExpired:
+            return False
+        return probe.returncode == 0
 
     if up():
         return
     docker = db_cli._docker_executable()
     if docker is None:
         raise StepFailed("the research database is down and there is no docker executable")
-    if subprocess.run([docker, "info"], capture_output=True, check=False).returncode != 0:
+    if not docker_ok(docker):
         start_docker_desktop(ctx)
         deadline = time.monotonic() + params.docker_start_seconds
-        while subprocess.run([docker, "info"], capture_output=True, check=False).returncode != 0:
+        while not docker_ok(docker):
             if time.monotonic() > deadline:
                 raise Deferred("Docker Desktop did not come up")
             time.sleep(5)
@@ -944,6 +964,20 @@ def discard(params: WsRefreshParams, run: core.RunState, log: Echo) -> None:
 # --- the scheduled entry point --------------------------------------------
 
 
+def flag_stalled(params: WsRefreshParams, paths: Paths, now: float) -> bool:
+    """Write one attention file when the run holding the lock has not saved
+    progress for `stalled_hours`. True when it wrote one."""
+    if not paths.state.exists():
+        return False
+    hours = (now - paths.state.stat().st_mtime) / 3600
+    note = paths.attention / "stalled.md"
+    if hours < params.stalled_hours or note.exists():
+        return False
+    paths.attention.mkdir(parents=True, exist_ok=True)
+    note.write_text(core.render_stalled(hours, paths.state.as_posix()), encoding="utf-8")
+    return True
+
+
 def _trigger_line(paths: Paths, message: str) -> None:
     paths.root.mkdir(parents=True, exist_ok=True)
     with paths.triggers.open("a", encoding="utf-8") as f:
@@ -968,6 +1002,7 @@ def run(
     with single_instance(paths.lock) as mine:
         if not mine:
             echo("another refresh is running")
+            flag_stalled(params, paths, time.time())
             return 0
         state = load_state(paths)
         decision = core.plan(now(), state, weekly(params), params, force=force)

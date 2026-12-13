@@ -230,3 +230,49 @@ class TestSchedule:
         ps1 = (REPO / "scripts" / "run_job.ps1").read_text()
         assert "'reports\nightly'" not in ps1
         assert "Join-Path (Join-Path $RepoRoot 'reports') 'nightly'" in ps1
+
+
+class TestStalledLock:
+    """`Stop-ScheduledTask` ends only the wrapper (2026-12-13), so an orphan
+    keeps the lock; a hung one must not hold it in silence."""
+
+    def _stale_state(self, tmp_path, hours: float) -> job.Paths:
+        import os
+        import time
+
+        paths = job.Paths(tmp_path)
+        run = core.new_run(SAT, NOW, P)
+        job.save_state(paths, core.State(current=run))
+        old = time.time() - hours * 3600
+        os.utime(paths.state, (old, old))
+        return paths
+
+    def test_a_lock_held_without_progress_for_eight_hours_is_flagged_once(self, tmp_path) -> None:
+        paths = self._stale_state(tmp_path, 9)
+        with job.single_instance(paths.lock):
+            assert _run(tmp_path, _Steps())[0] == 0
+            note = paths.attention / "stalled.md"
+            assert "has not changed for 9.0 hours" in note.read_text()
+            note.write_text("seen")
+            _run(tmp_path, _Steps())
+        assert note.read_text() == "seen"
+
+    def test_a_run_that_is_moving_is_left_alone(self, tmp_path) -> None:
+        paths = self._stale_state(tmp_path, 1)
+        with job.single_instance(paths.lock):
+            assert _run(tmp_path, _Steps())[0] == 0
+        assert not paths.attention.exists()
+
+    def test_no_state_file_no_flag(self, tmp_path) -> None:
+        assert not job.flag_stalled(P, job.Paths(tmp_path), 1e10)
+
+
+class TestProbes:
+    def test_the_database_probe_gives_up_in_seconds(self) -> None:
+        # 2026-12-13: with Docker Desktop stopped, wslrelay still holds 5432
+        # and an unbounded connect took 263 s to fail.
+        from sqlalchemy.engine import make_url
+
+        url = job.with_connect_timeout(make_url("postgresql+psycopg://u:p@localhost:5432/x"), 5)
+        assert url.query["connect_timeout"] == "5"
+        assert P.probe_timeout_seconds <= 10
