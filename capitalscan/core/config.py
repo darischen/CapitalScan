@@ -1128,6 +1128,77 @@ DEFAULT_VENDOR_AUDIT = VendorAuditParams()
 
 
 @dataclass(frozen=True)
+class WsRefreshParams:
+    """The automated workstation refresh (ADR 217): `wivie`'s research
+    database copied onto the workstation once a week, after the weekly.
+
+    **`source_ssh`, `source_repo`, `source_dump_root`.** Where the dump is
+    taken. The workstation reaches 192.168.1.12 through `wivie`'s Tailscale
+    subnet route, from San Jose to Cerritos, so the copy crosses both homes'
+    internet links: 4.1 GB took 28m35s on 2026-12-13, about 20 Mbit/s,
+    Cerritos's upload.
+
+    **`dump_compress`.** `pg_dump -Z` for the directory format. The manual
+    refreshes used gzip level 1. zstd needs `pg_dump` 16 or later on `wivie`
+    (17.12) and a `pg_restore` built with zstd on the workstation (18); both
+    were checked 2026-12-13.
+
+    **`weekly_grace_hours`.** The refresh waits for the week's weekly to
+    finish, read from `wivie`'s `scheduled_runs`. A weekly that never ran or
+    never finished stops blocking it this long after Saturday 00:00 PT; the
+    nightly lock still keeps a dump out of a weekly that is running.
+
+    **`lock_wait_seconds`.** How long the dump waits for `wivie`'s nightly
+    lock before the run defers to the next trigger.
+
+    **`exclude_table_data`.** Tables whose schema is copied and whose rows
+    are not: `bars_5m` lives on `wivie` only (ADR 218).
+
+    **`restore_allowed_errors`.** The only `pg_restore` errors a run
+    accepts. `pg_dump` 17 writes `SET transaction_timeout`, which the
+    workstation's Postgres 16 does not know: six such lines in each manual
+    refresh, nothing else.
+
+    **`idle_connection_minutes`.** At the swap, a connection to the
+    research database idle this long is closed; anything newer, active or
+    inside a transaction defers the swap to the next trigger.
+
+    **`failures_before_attention`.** Consecutive failed attempts at one
+    step before the run writes an attention file. Triggers come every two
+    hours, so three is about six hours of failing.
+
+    **`review_timeout_seconds`.** How long the headless Claude Code review
+    of an attention file may run.
+    """
+
+    source_ssh: str = "daris@192.168.1.12"
+    source_repo: str = "~/CapitalScan"
+    source_dump_root: str = "~/dumps"
+    local_dump_root: str = "~/dumps"
+    database: str = "capitalscan"
+    staging_database: str = "capitalscan_refresh"
+    backup_prefix: str = "capitalscan_pre_refresh_"
+    dump_prefix: str = "ws-refresh-"
+    dump_jobs: int = 4
+    dump_compress: str = "zstd:3"
+    restore_jobs: int = 4
+    weekly_grace_hours: int = 36
+    lock_wait_seconds: int = 60
+    exclude_table_data: tuple[str, ...] = ("bars_5m",)
+    restore_allowed_errors: tuple[str, ...] = (
+        'unrecognized configuration parameter "transaction_timeout"',
+    )
+    idle_connection_minutes: int = 5
+    failures_before_attention: int = 3
+    docker_start_seconds: int = 300
+    database_start_seconds: int = 120
+    review_timeout_seconds: int = 1800
+
+
+DEFAULT_WS_REFRESH = WsRefreshParams()
+
+
+@dataclass(frozen=True)
 class FiveMinuteBarsParams:
     """Yahoo's 5-minute bars, captured nightly into `bars_5m` (ADR 218).
 

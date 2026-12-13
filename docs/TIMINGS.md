@@ -962,6 +962,23 @@ rewrites that made the bloat.
 
 The Pi's SD card runs `events` about 7x slower than `wivie`'s SSD.
 
+## Workstation refresh from `wivie` (ADR 217)
+
+**The fifth hand run, 2026-12-13: about 41 minutes.** Dump on `wivie` 4m11s
+(4.1 GB, gzip level 1, `-j 4`), copy 28m35s, restore 7m58s (`-j 4`),
+`VACUUM (PARALLEL 0, ANALYZE)` 38 s. The four before it took 35 to 45
+minutes, the copy 27 to 30 of them every time (OPERATIONS).
+
+**The copy is bound by Cerritos's upload**, about 20 Mbit/s: the workstation
+in San Jose reaches `wivie` through Tailscale, so neither SSD nor either
+machine's Wi-Fi (wivie sends at 234 Mbit/s, the workstation 780) sets it.
+Fewer bytes is the only lever. On `events`, `path` and `bars` together,
+2026-12-13: gzip level 1 3,735,773,245 bytes in 222 s, zstd level 3
+3,066,233,829 bytes in 221 s, 18% smaller for the same dump time. zstd
+level 9: 2,665,946,778 bytes in 512 s, 400 MB less than level 3 for 291 s
+more of dumping, which saves only about 167 s of copying at 2.4 MB/s. The
+automated refresh uses zstd level 3.
+
 ## `cscan vendor-audit` (ADR 216)
 
 **First full run through the command on `wivie`, 2026-12-09: 7m31s**

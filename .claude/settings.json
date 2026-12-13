@@ -1,0 +1,15 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" 2>/dev/null; for f in reports/ws_refresh/attention/*.md; do [ -e \"$f\" ] && echo \"Unresolved workstation refresh attention file: $f (review: cscan ws-refresh status)\"; done; exit 0",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
