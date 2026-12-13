@@ -62,7 +62,13 @@ pull to "keep it in sync" is the mistake.
 
 ## Open
 
-### Capture Yahoo's 5-minute bars on `wivie` (decided 2026-12-13, ADR 218)
+### ~~Capture Yahoo's 5-minute bars on `wivie`~~ BUILT 2026-12-13 (ADR 218)
+
+**Built** in PR #216 and backfilled on `wivie` the same morning: 4,474,645
+bars for 1,440 tickers over 41 sessions, 2026-10-15 to 2026-12-11, in
+24m47s, 672 MB with its index (OPERATIONS, TIMINGS). The nightly's
+`bars_5m` step takes it from here. Its first fetch is the 2026-12-14
+13:15 PT chain.
 
 **Why now.** Yahoo serves 5-minute bars for the last 60 days and no
 longer, so every session not captured within 60 days is gone for good. The

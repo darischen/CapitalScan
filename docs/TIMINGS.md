@@ -989,6 +989,23 @@ fetching and 40 seconds of comparison, holding all 6,360,510 vendor rows at
 once (OPERATIONS). Six tickers on the workstation, 2026-12-09: 9.2 s end to
 end. The scheduled slot is the first Sunday of each month at 03:00 PT.
 
+## `cscan bars --5m` and the nightly `bars_5m` step (ADR 218)
+
+**The backfill on `wivie`, 2026-12-13: 24m47s** (`runs`, 05:24:40 to
+05:49:27 PST): 1,441 tickers, Yahoo's whole 59 days, 4,474,645 rows written
+100 tickers at a time. About one ticker a second, one core, 1.6 GB of
+`wivie`'s 7.8 GB in use. The table came to 672 MB, 157 bytes a row with its
+key: about 109,000 rows and 17 MB a session, so about 4.3 GB a year.
+
+**A run with nothing new to fetch: 26.5 s**, the same morning, for the ten
+tickers still incomplete (OPERATIONS), with the other 1,431 skipped.
+
+**The nightly's daily fetch is not measured yet.** Its first is the
+2026-12-14 13:15 PT chain. One session for 200 tickers took 24.4 s from the
+workstation (0.12 s a ticker), so expect about 3 minutes of fetching for
+the universe plus the write of ~109,000 rows. The 19:00 and 05:30 chains
+skip it.
+
 ## `cscan backup` (ADR 206)
 
 **On `wivie`, 2026-11-04: 1m20s**, the first run, started by hand at 03:24

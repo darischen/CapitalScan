@@ -2874,6 +2874,25 @@ low matched no factor against the stored daily bar, and
 **Not copied anywhere.** `cscan sync` and `cscan backup` never name the
 table, and the workstation refresh restores it empty. Query it on `wivie`.
 
+**The backfill, 2026-12-13** (by hand, `cscan bars --5m`, 05:24 to 05:49
+PST, before the migration's first nightly):
+
+- 4,474,645 bars for 1,440 of 1,441 active tickers, 41 sessions from
+  2026-10-15 to 2026-12-11. 672 MB: 537 MB of rows and 135 MB of primary
+  key, 157 bytes a row.
+- **SBNY returned nothing**, and nine tickers stop before Friday's last
+  bar: AES, BNT, TECH and VAL (stopped trading, BACKLOG), CSRA (two
+  companies, BACKLOG), MSGS (nothing after 2026-10-26), OGN (nothing on
+  12-11), and GJS and NFX (thin, last bar 09:45). Each run asks for these
+  ten again, from where each stops. The second run, minutes later, took 26
+  s for them and called the other 1,431 complete. Retiring the stopped
+  tickers ends it.
+- 8 rejects, all `flat_zero_volume_bar` (AES, ASR, BBDO, GJS, PAYP). No
+  split day went unmatched: every split in the window (MSGS, SCCO, SOXX,
+  EMBJ, SNDK, CBSH, SITM) settled on a factor.
+- `^VIX` carries 25 bars on Thanksgiving, 2026-11-26: Cboe computes it
+  while the stock market is shut. The one date not in `trading_days`.
+
 ## The premarket sync sat in the events prune for four hours (2026-11-23)
 
 **What happened.** The 05:30 PT premarket ran every step `ok` through
