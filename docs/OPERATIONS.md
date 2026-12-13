@@ -2828,6 +2828,52 @@ Compare each month against it.
 A clean section writes its CSV with the header and no rows. The first run
 wrote a one-byte seams file, fixed the same day.
 
+## The 5-minute capture (since 2026-12-13, ADR 218)
+
+**What runs.** A `bars_5m` step in every nightly chain, after `bars_hourly`,
+on a trading day. It fetches Yahoo's 5-minute bars for every active ticker
+into `bars_5m` on `wivie`, the only copy. Yahoo keeps 60 days and no
+longer, so a session missed for that long is gone. Each run writes one
+`runs` row (`job = 'bars_5m'`). Its `notes` say either `skipped: all N
+ticker(s) hold <session> through 15:55 ET`, which is what the 19:00 and
+05:30 chains should say, or how many bars it wrote and from when, and then
+the tickers Yahoo returned nothing for and any whose stored bars end before
+Yahoo's window ("sessions past Yahoo's window": a permanent gap).
+
+**A failure never stops the nightly.** It prints `warn 5-minute capture
+skipped` and the chain goes on. The next run starts from each ticker's
+latest stored bar, so nothing is lost while the gap stays under 59 days.
+
+**Run it by hand** on `wivie`, under the lock:
+`flock reports/nightly/nightly.lock .venv/bin/cscan bars --5m`. On an empty
+table this is the backfill: every ticker's 59 days.
+
+**Reading it on today's scale.** Prices are stored as Yahoo served them on
+`fetched_on`, split-adjusted through that day, and volume as traded.
+`core.bars_5m.to_current_scale` applies every split since. In SQL:
+
+```sql
+SELECT b.ticker, b.ts,
+       b.close / coalesce((SELECT exp(sum(ln(c.ratio))) FROM corporate_actions c
+                           WHERE c.ticker = b.ticker AND c.action_type = 'split'
+                             AND c.ratio > 0 AND c.ex_date > b.fetched_on), 1) AS close_now,
+       b.volume * coalesce((SELECT exp(sum(ln(c.ratio))) FROM corporate_actions c
+                            WHERE c.ticker = b.ticker AND c.action_type = 'split'
+                              AND c.ratio > 0
+                              AND c.ex_date > (b.ts AT TIME ZONE 'America/New_York')::date), 1)
+         AS volume_now
+FROM bars_5m b
+WHERE b.ticker = 'AAPL' AND b.ts >= '2026-12-01';
+```
+
+**Rejects** land in `bar_rejects` with `"interval": "5m"` in the payload.
+`bars_5m_split_unmatched` is a backfilled day before a split whose high and
+low matched no factor against the stored daily bar, and
+`bars_5m_daily_range_escape` a day more than 50% outside it.
+
+**Not copied anywhere.** `cscan sync` and `cscan backup` never name the
+table, and the workstation refresh restores it empty. Query it on `wivie`.
+
 ## The premarket sync sat in the events prune for four hours (2026-11-23)
 
 **What happened.** The 05:30 PT premarket ran every step `ok` through

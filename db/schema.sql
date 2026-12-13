@@ -150,6 +150,28 @@ WITH (autovacuum_analyze_scale_factor='0.0', autovacuum_analyze_threshold='50000
 ALTER TABLE public.bars OWNER TO capscan;
 
 --
+-- Name: bars_5m; Type: TABLE; Schema: public; Owner: capscan
+--
+
+CREATE TABLE public.bars_5m (
+    ticker text NOT NULL,
+    ts timestamp with time zone NOT NULL,
+    open numeric(12,4) NOT NULL,
+    high numeric(12,4) NOT NULL,
+    low numeric(12,4) NOT NULL,
+    close numeric(12,4) NOT NULL,
+    volume bigint,
+    fetched_on date NOT NULL,
+    run_id text NOT NULL,
+    CONSTRAINT bars_5m_check CHECK ((high >= low)),
+    CONSTRAINT bars_5m_check1 CHECK (((close >= low) AND (close <= high))),
+    CONSTRAINT bars_5m_check2 CHECK (((open >= low) AND (open <= high)))
+);
+
+
+ALTER TABLE public.bars_5m OWNER TO capscan;
+
+--
 -- Name: bars_live; Type: TABLE; Schema: public; Owner: capscan
 --
 
@@ -1713,6 +1735,14 @@ ALTER TABLE ONLY public.bar_rejects
 
 
 --
+-- Name: bars_5m bars_5m_pkey; Type: CONSTRAINT; Schema: public; Owner: capscan
+--
+
+ALTER TABLE ONLY public.bars_5m
+    ADD CONSTRAINT bars_5m_pkey PRIMARY KEY (ticker, ts);
+
+
+--
 -- Name: bars_live bars_live_pkey; Type: CONSTRAINT; Schema: public; Owner: capscan
 --
 
@@ -1990,6 +2020,14 @@ CREATE INDEX indicators_ts_idx ON public.indicators USING btree (ts);
 --
 
 CREATE INDEX universe_config_ticker_asof_idx ON public.universe USING btree (config_hash, ticker, as_of DESC);
+
+
+--
+-- Name: bars_5m bars_5m_ticker_fkey; Type: FK CONSTRAINT; Schema: public; Owner: capscan
+--
+
+ALTER TABLE ONLY public.bars_5m
+    ADD CONSTRAINT bars_5m_ticker_fkey FOREIGN KEY (ticker) REFERENCES public.tickers(ticker);
 
 
 --

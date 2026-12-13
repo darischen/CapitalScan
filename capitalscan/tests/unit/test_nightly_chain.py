@@ -114,6 +114,13 @@ def _no_real_nightly_io(monkeypatch):
     # is exactly what an unstubbed fake engine would hit anyway.
     monkeypatch.setattr(cli, "_tickers_with_open_next_open", lambda *args, **kwargs: [])
 
+    # The 5-minute capture (ADR 218) reads `bars_5m` and reaches Yahoo. It
+    # is wrapped in a `try`, so unstubbed it would only warn against this
+    # fixture's string engine, but a unit test must reach for neither.
+    from capitalscan.jobs import bars_5m as bars_5m_mod
+
+    monkeypatch.setattr(bars_5m_mod, "run_bars_5m", lambda *args, **kwargs: None)
+
 
 def _ingest_result(name: str):
     """What a stubbed ingest step returns. `nightly` reads the daily fetch's
@@ -186,6 +193,39 @@ def test_nightly_calls_run_bars_hourly_with_daily_window(monkeypatch):
     end = date(2026, 9, 25)
     assert daily_start == end - timedelta(days=5)
     assert daily_end == end
+
+
+def test_nightly_captures_5m_bars_after_hourly_for_the_closed_session(monkeypatch):
+    """ADR 218: the session `end` names, fetched on today's ET date, after
+    the hourly fetch and before `market`."""
+    calls: list = []
+    for name in [
+        "run_bars_daily",
+        "run_bars_hourly",
+        "run_actions",
+        "run_market",
+        "run_shares",
+        "run_earnings",
+    ]:
+        monkeypatch.setattr(ingest, name, _record_call(calls, name, _ingest_result(name)))
+    for name in ["run_indicators", "run_events"]:
+        monkeypatch.setattr(compute, name, _record_call(calls, name))
+    monkeypatch.setattr(breadth_mod, "run_breadth", _record_call(calls, "run_breadth"))
+    from capitalscan.jobs import bars_5m as bars_5m_mod
+
+    monkeypatch.setattr(bars_5m_mod, "run_bars_5m", _record_call(calls, "run_bars_5m"))
+    monkeypatch.setattr(cli, "_sweep_provisional_poll_rows", lambda *a, **k: 0)
+    after_close = datetime(2026, 9, 25, 17, 0, tzinfo=ZoneInfo("America/New_York"))
+    from capitalscan.jobs import poll as poll_mod
+
+    monkeypatch.setattr(poll_mod, "_now_et", lambda: after_close)
+
+    cli.nightly()
+
+    names = [c["name"] for c in calls]
+    assert names.index("run_bars_hourly") < names.index("run_bars_5m") < names.index("run_market")
+    call = next(c for c in calls if c["name"] == "run_bars_5m")
+    assert call["args"] == ("fake-engine", ["AAPL", "MSFT"], date(2026, 9, 25), date(2026, 9, 25))
 
 
 def test_nightly_calls_run_path_capture_after_run_events(monkeypatch):

@@ -36,7 +36,7 @@ adding it to both lists instead, and builds after you merge and pull. →
 
 ## Before writing any code
 
-Read `docs/DECISIONS.md`. It holds 217 ADRs. They are decisions, not suggestions.
+Read `docs/DECISIONS.md`. It holds 218 ADRs. They are decisions, not suggestions.
 
 **An entry in `BACKLOG.md` can be older than the ADR it describes.** On
 2026-09-10 a backlog item read "ADR 179 is decided but not built" two days
@@ -489,6 +489,14 @@ under the nightly lock. Report only: `reports/vendor_audit/<date>.md`, a
 `runs` row, and a notification when a finding needs a look. It never writes
 `bars`. EMBJ and LBRDA sit under "Yahoo's side" by design: the stored rows
 are right and Yahoo's are not (owner, 2026-12-09). → `OPERATIONS.md`
+
+**`bars_5m` holds Yahoo's 5-minute bars, on `wivie` only** (since
+2026-12-13, ADR 218). Yahoo keeps 60 days of them, so the nightly's
+`bars_5m` step fetches each session after its close, every active ticker,
+about 112,000 rows a session. The 19:00 and 05:30 chains find it done and
+skip. Never synced, never backed up, restored empty on the workstation:
+query it on `wivie`. Prices sit on the `fetched_on` scale and volume as
+traded, so read it through `core.bars_5m.to_current_scale`. → `OPERATIONS.md`
 
 **A company keeps one symbol** (ADR 207). When a ticker changes symbol, the new
 one carries the history and the old one retires: inactive, delisted at its

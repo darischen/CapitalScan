@@ -110,12 +110,20 @@ def bars(
     backfill: bool = typer.Option(False, help="Full hourly backfill (ignores --lookback)"),
     lookback: int = typer.Option(5, help="Days to look back"),
     tickers: Optional[str] = typer.Option(None, help="Comma-separated ticker list"),
+    five_min: bool = typer.Option(
+        False,
+        "--5m",
+        help=(
+            "Capture Yahoo's 5-minute bars into bars_5m (ADR 218): each ticker from its "
+            "latest stored bar, the full 59 days Yahoo serves for one with none"
+        ),
+    ),
 ) -> None:
     """Fetch OHLCV data."""
     from capitalscan.jobs import ingest
 
-    if not daily and not hourly:
-        console.print("[red]error[/red]: pass --daily and/or --hourly")
+    if not daily and not hourly and not five_min:
+        console.print("[red]error[/red]: pass --daily, --hourly and/or --5m")
         raise typer.Exit(code=1)
 
     resolved = _resolve_tickers(tickers)
@@ -137,6 +145,19 @@ def bars(
             f"bars --hourly: {report.rows_written} written, "
             f"{report.rows_rejected} rejected, {report.rows_flagged} flagged"
         )
+    if five_min:
+        # `--lookback` and `--backfill` do not apply: each ticker starts
+        # from its own latest stored bar, so the first run is the backfill.
+        from capitalscan.jobs import bars_5m as bars_5m_mod
+        from capitalscan.jobs import db_io
+        from capitalscan.jobs.poll import _now_et
+
+        engine = db_io.get_engine()
+        now = _now_et()
+        report = bars_5m_mod.run_bars_5m(
+            engine, resolved, _nightly_end(engine, now), now.date(), echo=console.print
+        )
+        console.print(f"bars --5m: {report.rows_written} written, {report.rows_rejected} rejected")
 
 
 @app.command()
@@ -3859,6 +3880,18 @@ def nightly(
         # rather than the 13 a full 730-day backfill walks (~21 min for ~630
         # tickers at RATE_LIMIT_PER_SEC = 0.5, vs. hours for a full backfill).
         ingest.run_bars_hourly(tickers, start, end, engine=engine)
+        # **Then Yahoo's 5-minute bars (ADR 218).** Yahoo keeps 60 days of
+        # them, so a session not captured inside that window is gone. The
+        # step skips once `bars_5m` holds `end`'s last bar, so of the three
+        # daily chains only the first after the close fetches. Nothing
+        # downstream reads the table: a failure is reported and the chain
+        # goes on, and the next run resumes from each ticker's latest bar.
+        try:
+            from capitalscan.jobs import bars_5m as bars_5m_mod
+
+            bars_5m_mod.run_bars_5m(engine, tickers, end, _now_et().date(), echo=console.print)
+        except Exception as exc:  # noqa: BLE001 - reported; nothing downstream reads bars_5m
+            console.print(f"[yellow]warn[/yellow] 5-minute capture skipped: {exc}")
         ingest.run_market(lookback_days=5, engine=engine)
     ingest.run_actions(tickers, engine=engine)
     # **Then re-adjust stored hourly bars for any split `actions` has
