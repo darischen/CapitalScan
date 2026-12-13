@@ -39,6 +39,59 @@ CREATE FUNCTION public.cell_key(p_signal_type text, p_side text, p_dd_bucket tex
 ALTER FUNCTION public.cell_key(p_signal_type text, p_side text, p_dd_bucket text, p_strength integer, p_entry_kind text, p_split text, p_era text, p_horizon integer, p_target numeric) OWNER TO capscan;
 
 --
+-- Name: events_log_deleted(); Type: FUNCTION; Schema: public; Owner: capscan
+--
+
+CREATE FUNCTION public.events_log_deleted() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    live text := NULLIF(current_setting('capitalscan.default_config_hash', true), '');
+BEGIN
+    INSERT INTO public.events_deleted
+        (config_hash, ticker, signal_date, side, entry_kind, signal_type)
+    SELECT DISTINCT o.config_hash, o.ticker, o.signal_date, o.side, o.entry_kind, o.signal_type
+    FROM gone o
+    WHERE o.entry_kind IN ('next_open', 'touch')
+      AND (live IS NULL OR o.config_hash = live);
+    RETURN NULL;
+END
+$$;
+
+
+ALTER FUNCTION public.events_log_deleted() OWNER TO capscan;
+
+--
+-- Name: events_stamp_modified_at(); Type: FUNCTION; Schema: public; Owner: capscan
+--
+
+CREATE FUNCTION public.events_stamp_modified_at() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+DECLARE
+    probe public.events;
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        NEW.modified_at := now();
+        RETURN NEW;
+    END IF;
+    probe := NEW;
+    probe.modified_at := OLD.modified_at;
+    probe.run_id := OLD.run_id;
+            probe.cofire_count := OLD.cofire_count;
+    IF probe IS DISTINCT FROM OLD THEN
+        NEW.modified_at := now();
+    ELSE
+        NEW.modified_at := OLD.modified_at;
+    END IF;
+    RETURN NEW;
+END
+$$;
+
+
+ALTER FUNCTION public.events_stamp_modified_at() OWNER TO capscan;
+
+--
 -- Name: market_date(); Type: FUNCTION; Schema: public; Owner: capscan
 --
 
@@ -298,6 +351,10 @@ CREATE TABLE public.cell_stats (
     computed_at timestamp with time zone,
     git_sha text,
     arm text DEFAULT 'signal'::text NOT NULL,
+    variance_method text,
+    n_time_blocks integer,
+    n_clusters integer,
+    se_inflation numeric(8,4),
     CONSTRAINT cell_stats_arm_check CHECK ((arm = ANY (ARRAY['signal'::text, 'control'::text, 'benchmark'::text])))
 );
 
@@ -335,6 +392,20 @@ CREATE TABLE public.earnings (
 
 
 ALTER TABLE public.earnings OWNER TO capscan;
+
+--
+-- Name: event_cofire; Type: TABLE; Schema: public; Owner: capscan
+--
+
+CREATE TABLE public.event_cofire (
+    config_hash text NOT NULL,
+    signal_date date NOT NULL,
+    signal_type text NOT NULL,
+    cofire_count integer NOT NULL
+);
+
+
+ALTER TABLE public.event_cofire OWNER TO capscan;
 
 --
 -- Name: events; Type: TABLE; Schema: public; Owner: capscan
@@ -421,6 +492,12 @@ CREATE TABLE public.events (
     bb_mid numeric(18,6),
     close numeric(18,6),
     vix_pct_252d numeric(18,6),
+    trough_ret_1d numeric(12,6),
+    trough_ret_2d numeric(12,6),
+    trough_ret_3d numeric(12,6),
+    trough_ret_5d numeric(12,6),
+    trough_ret_10d numeric(12,6),
+    modified_at timestamp with time zone,
     CONSTRAINT events_side_check CHECK ((side = ANY (ARRAY['long'::text, 'short'::text]))),
     CONSTRAINT events_split_key_check CHECK ((split_key = ANY (ARRAY['train'::text, 'validate'::text, 'holdout'::text])))
 );
@@ -464,6 +541,23 @@ COMMENT ON COLUMN public.events.vix_pct_252d IS 'VIX 252-day percentile at t-1, 
 
 
 --
+-- Name: events_deleted; Type: TABLE; Schema: public; Owner: capscan
+--
+
+CREATE TABLE public.events_deleted (
+    config_hash text NOT NULL,
+    ticker text NOT NULL,
+    signal_date date NOT NULL,
+    side text NOT NULL,
+    entry_kind text NOT NULL,
+    signal_type text NOT NULL,
+    deleted_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+ALTER TABLE public.events_deleted OWNER TO capscan;
+
+--
 -- Name: events_id_seq; Type: SEQUENCE; Schema: public; Owner: capscan
 --
 
@@ -483,6 +577,51 @@ ALTER SEQUENCE public.events_id_seq OWNER TO capscan;
 
 ALTER SEQUENCE public.events_id_seq OWNED BY public.events.id;
 
+
+--
+-- Name: fetch_ledger; Type: TABLE; Schema: public; Owner: capscan
+--
+
+CREATE TABLE public.fetch_ledger (
+    source text NOT NULL,
+    ticker text NOT NULL,
+    fetched_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+ALTER TABLE public.fetch_ledger OWNER TO capscan;
+
+--
+-- Name: forward_log_exclusions; Type: TABLE; Schema: public; Owner: capscan
+--
+
+CREATE TABLE public.forward_log_exclusions (
+    prediction_id bigint NOT NULL,
+    reason text NOT NULL,
+    detail text,
+    excluded_at timestamp with time zone DEFAULT now() NOT NULL,
+    run_id text NOT NULL,
+    git_sha text NOT NULL
+);
+
+
+ALTER TABLE public.forward_log_exclusions OWNER TO capscan;
+
+--
+-- Name: forward_log_slot_links; Type: TABLE; Schema: public; Owner: capscan
+--
+
+CREATE TABLE public.forward_log_slot_links (
+    prediction_id bigint NOT NULL,
+    event_id bigint,
+    superseded_prediction_id bigint NOT NULL,
+    linked_at timestamp with time zone DEFAULT now() NOT NULL,
+    run_id text NOT NULL,
+    git_sha text NOT NULL
+);
+
+
+ALTER TABLE public.forward_log_slot_links OWNER TO capscan;
 
 --
 -- Name: indicators; Type: TABLE; Schema: public; Owner: capscan
@@ -531,11 +670,32 @@ CREATE TABLE public.market_days (
     spx_close numeric(12,4),
     spx_ret_1d numeric(12,6),
     vix_close numeric(12,4),
-    vix_pct_252d numeric(12,6)
+    vix_pct_252d numeric(12,6),
+    breadth_ma_above double precision,
+    breadth_chg_60d double precision
 );
 
 
 ALTER TABLE public.market_days OWNER TO capscan;
+
+--
+-- Name: model_artifact; Type: TABLE; Schema: public; Owner: capscan
+--
+
+CREATE TABLE public.model_artifact (
+    config_hash text NOT NULL,
+    git_sha text NOT NULL,
+    model_version text NOT NULL,
+    fitted_at timestamp with time zone NOT NULL,
+    n_train integer NOT NULL,
+    n_calibrate integer NOT NULL,
+    payload bytea NOT NULL,
+    written_at timestamp with time zone DEFAULT now() NOT NULL
+);
+ALTER TABLE ONLY public.model_artifact ALTER COLUMN payload SET STORAGE EXTERNAL;
+
+
+ALTER TABLE public.model_artifact OWNER TO capscan;
 
 --
 -- Name: order_intents; Type: TABLE; Schema: public; Owner: capscan
@@ -707,7 +867,19 @@ CREATE TABLE public.predictions (
     cell_n_eff integer,
     features_json jsonb NOT NULL,
     git_sha text,
-    created_at timestamp with time zone
+    created_at timestamp with time zone,
+    run_id text,
+    config_hash text,
+    calib_bucket text,
+    calib_n_eff numeric,
+    ci_low numeric,
+    ci_high numeric,
+    p_touch_3_raw numeric,
+    calibration_json jsonb,
+    signal_type text,
+    entry_kind text,
+    model_scored boolean DEFAULT false NOT NULL,
+    cosmetic boolean DEFAULT false NOT NULL
 );
 
 
@@ -907,6 +1079,46 @@ ALTER SEQUENCE public.signal_reports_id_seq OWNER TO capscan;
 --
 
 ALTER SEQUENCE public.signal_reports_id_seq OWNED BY public.signal_reports.id;
+
+
+--
+-- Name: ticker_requests; Type: TABLE; Schema: public; Owner: capscan
+--
+
+CREATE TABLE public.ticker_requests (
+    id bigint NOT NULL,
+    symbol text NOT NULL,
+    status text DEFAULT 'pending'::text NOT NULL,
+    detail text,
+    requested_at timestamp with time zone DEFAULT now() NOT NULL,
+    started_at timestamp with time zone,
+    finished_at timestamp with time zone,
+    CONSTRAINT ticker_requests_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'running'::text, 'done'::text, 'failed'::text, 'rejected'::text]))),
+    CONSTRAINT ticker_requests_symbol_check CHECK ((symbol ~ '^[A-Z\^][A-Z0-9.\-]{0,9}$'::text))
+);
+
+
+ALTER TABLE public.ticker_requests OWNER TO capscan;
+
+--
+-- Name: ticker_requests_id_seq; Type: SEQUENCE; Schema: public; Owner: capscan
+--
+
+CREATE SEQUENCE public.ticker_requests_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+ALTER SEQUENCE public.ticker_requests_id_seq OWNER TO capscan;
+
+--
+-- Name: ticker_requests_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: capscan
+--
+
+ALTER SEQUENCE public.ticker_requests_id_seq OWNED BY public.ticker_requests.id;
 
 
 --
@@ -1111,12 +1323,56 @@ CREATE VIEW public.v_forward AS
         CASE
             WHEN (o.prediction_id IS NULL) THEN NULL::numeric
             ELSE abs((p.p_touch_3 - ((o.touched_3)::integer)::numeric))
-        END AS abs_err_3pct
+        END AS abs_err_3pct,
+    p.calib_n_eff AS n_eff,
+    p.ci_low,
+    p.ci_high,
+    NULL::numeric AS q_value
    FROM (public.predictions p
      LEFT JOIN public.outcomes o ON ((o.prediction_id = p.id)));
 
 
 ALTER VIEW public.v_forward OWNER TO capscan;
+
+--
+-- Name: v_listing; Type: VIEW; Schema: public; Owner: capscan
+--
+
+CREATE VIEW public.v_listing AS
+ SELECT ticker,
+    name,
+    sector,
+    industry,
+    exchange,
+    is_active,
+    delisted_on,
+    ( SELECT (min(b.ts))::date AS min
+           FROM public.bars b
+          WHERE ((b.ticker = t.ticker) AND (b."interval" = '1d'::text))) AS first_bar,
+    ( SELECT (max(b.ts))::date AS max
+           FROM public.bars b
+          WHERE ((b.ticker = t.ticker) AND (b."interval" = '1d'::text))) AS last_bar,
+    ( SELECT count(*) AS count
+           FROM public.bars b
+          WHERE ((b.ticker = t.ticker) AND (b."interval" = '1d'::text))) AS sessions,
+    ( SELECT b.close
+           FROM public.bars b
+          WHERE ((b.ticker = t.ticker) AND (b."interval" = '1d'::text))
+          ORDER BY b.ts DESC
+         LIMIT 1) AS last_close,
+    (EXISTS ( SELECT 1
+           FROM public.universe u
+          WHERE ((u.ticker = t.ticker) AND (u.config_hash = current_setting('capitalscan.default_config_hash'::text, true))))) AS evaluated,
+    (EXISTS ( SELECT 1
+           FROM public.indicators i
+          WHERE ((i.ticker = t.ticker) AND (i."interval" = '1d'::text)))) AS has_indicators
+   FROM public.tickers t
+  WHERE (EXISTS ( SELECT 1
+           FROM public.bars b
+          WHERE ((b.ticker = t.ticker) AND (b."interval" = '1d'::text))));
+
+
+ALTER VIEW public.v_listing OWNER TO capscan;
 
 --
 -- Name: v_ticker_state; Type: VIEW; Schema: public; Owner: capscan
@@ -1273,7 +1529,7 @@ CREATE VIEW public.v_screen AS
     e.dd_bucket,
     e.above_sma200,
     e.seq_in_cluster,
-    e.cofire_count,
+    ec.cofire_count,
     t.sector,
     c.cell_id,
         CASE
@@ -1301,15 +1557,22 @@ CREATE VIEW public.v_screen AS
     c.q_value,
     c.suppressed,
     c.suppress_reason,
-    p.q50,
-    p.p_touch_3,
-    p.p_touch_5,
-    p.p_adverse_3,
-    p.model_version
-   FROM (((public.events e
+    tp.p_touch_2 AS touch_p_touch_2,
+    tp.p_touch_3 AS touch_p_touch_3,
+    tp.p_touch_5 AS touch_p_touch_5,
+    tp.p_touch_10 AS touch_p_touch_10,
+    tp.p_adverse_3 AS touch_p_adverse_3,
+    tp.ci_low AS touch_ci_low,
+    tp.ci_high AS touch_ci_high,
+    tp.calib_n_eff AS touch_n_eff,
+    tp.model_version AS touch_model_version,
+    tp.calibration_json AS touch_calibration_json
+   FROM (((((public.events e
+     LEFT JOIN public.event_cofire ec ON (((ec.config_hash = e.config_hash) AND (ec.signal_date = e.signal_date) AND (ec.signal_type = e.signal_type))))
      JOIN public.tickers t ON ((t.ticker = e.ticker)))
      LEFT JOIN public.cell_stats c ON (((c.signal_type = e.signal_type) AND (c.side = e.side) AND (c.dd_bucket = e.dd_bucket) AND (c.signal_strength IS NULL) AND (c.entry_kind = 'next_open'::text) AND (c.split_key = 'validate'::text) AND (c.era IS NULL) AND (c.horizon_days = 5) AND (c.target_pct = 0.03) AND (c.config_hash = current_setting('capitalscan.default_config_hash'::text, true)) AND (c.arm = 'signal'::text))))
-     LEFT JOIN public.predictions p ON (((p.ticker = e.ticker) AND (p.as_of = e.signal_date))))
+     LEFT JOIN public.events te ON (((te.config_hash = e.config_hash) AND (te.ticker = e.ticker) AND (te.signal_date = e.signal_date) AND (te.signal_type = e.signal_type) AND (te.entry_kind = 'touch'::text))))
+     LEFT JOIN public.predictions tp ON (((tp.event_id = te.id) AND tp.model_scored AND (tp.config_hash = current_setting('capitalscan.default_config_hash'::text, true)))))
   WHERE (e.is_cluster_head AND (e.entry_kind = 'next_open'::text) AND e.in_trade AND (e.config_hash = current_setting('capitalscan.default_config_hash'::text, true)));
 
 
@@ -1338,7 +1601,7 @@ CREATE VIEW public.v_screen_live AS
     e.above_sma200,
     e.seq_in_cluster,
     e.is_cluster_head,
-    e.cofire_count,
+    ec.cofire_count,
     t.sector,
     ind.bb_lower,
     ind.bb_mid,
@@ -1394,8 +1657,19 @@ CREATE VIEW public.v_screen_live AS
     p.p_adverse_3,
     p.model_version,
     e.in_watch,
-    e.watch_reason
-   FROM ((((((((public.events e
+    e.watch_reason,
+    p.p_touch_2,
+    p.p_touch_10,
+    p.ci_low AS pred_ci_low,
+    p.ci_high AS pred_ci_high,
+    p.calib_n_eff AS pred_n_eff,
+    p.calibration_json,
+    bull.confirmed AS bull_rev_confirmed,
+    bull.below_band AS bull_rev_below_band,
+    bull.open_gap_atr AS bull_rev_open_gap_atr,
+    bull.rev_ts AS bull_rev_ts
+   FROM ((((((((((public.events e
+     LEFT JOIN public.event_cofire ec ON (((ec.config_hash = e.config_hash) AND (ec.signal_date = e.signal_date) AND (ec.signal_type = e.signal_type))))
      LEFT JOIN LATERAL ( SELECT i2.bb_lower,
             i2.bb_mid,
             i2.bb_upper,
@@ -1414,12 +1688,34 @@ CREATE VIEW public.v_screen_live AS
             (((r2.state_json -> 'bear_reversal'::text) ->> 'open_gap_atr'::text))::numeric AS open_gap_atr,
             r2.fired_at AS rev_ts
            FROM public.signal_reports r2
-          WHERE ((r2.ticker = e.ticker) AND (((r2.fired_at AT TIME ZONE 'America/New_York'::text))::date = e.signal_date) AND (r2.state_json ? 'bear_reversal'::text))
+          WHERE ((r2.ticker = e.ticker) AND (((r2.fired_at AT TIME ZONE 'America/New_York'::text))::date = e.signal_date) AND (r2.state_json ? 'bear_reversal'::text) AND ((r2.signal_type IS NULL) OR (r2.signal_type = e.signal_type)))
           ORDER BY r2.fired_at DESC
          LIMIT 1) rev ON (true))
+     LEFT JOIN LATERAL ( SELECT (((r3.state_json -> 'bull_reversal'::text) ->> 'confirmed'::text))::boolean AS confirmed,
+            (((r3.state_json -> 'bull_reversal'::text) ->> 'above_band'::text))::boolean AS below_band,
+            (((r3.state_json -> 'bull_reversal'::text) ->> 'open_gap_atr'::text))::numeric AS open_gap_atr,
+            r3.fired_at AS rev_ts
+           FROM public.signal_reports r3
+          WHERE ((r3.ticker = e.ticker) AND (((r3.fired_at AT TIME ZONE 'America/New_York'::text))::date = e.signal_date) AND (r3.state_json ? 'bull_reversal'::text) AND ((r3.signal_type IS NULL) OR (r3.signal_type = e.signal_type)))
+          ORDER BY r3.fired_at DESC
+         LIMIT 1) bull ON (true))
      JOIN public.tickers t ON ((t.ticker = e.ticker)))
      LEFT JOIN public.cell_stats c ON (((c.signal_type = e.signal_type) AND (c.side = e.side) AND (c.dd_bucket = e.dd_bucket) AND (c.signal_strength IS NULL) AND (c.entry_kind = 'next_open'::text) AND (c.split_key = 'validate'::text) AND (c.era IS NULL) AND (c.horizon_days = 5) AND (c.target_pct = 0.03) AND (c.config_hash = current_setting('capitalscan.default_config_hash'::text, true)) AND (c.arm = 'signal'::text))))
-     LEFT JOIN public.predictions p ON (((p.ticker = e.ticker) AND (p.as_of = e.signal_date))))
+     LEFT JOIN LATERAL ( SELECT p2.q50,
+            p2.p_touch_2,
+            p2.p_touch_3,
+            p2.p_touch_5,
+            p2.p_touch_10,
+            p2.p_adverse_3,
+            p2.model_version,
+            p2.ci_low,
+            p2.ci_high,
+            p2.calib_n_eff,
+            p2.calibration_json
+           FROM public.predictions p2
+          WHERE ((p2.config_hash = current_setting('capitalscan.default_config_hash'::text, true)) AND p2.model_scored AND ((p2.event_id = e.id) OR ((p2.ticker = e.ticker) AND (p2.as_of = e.signal_date) AND (p2.signal_type = e.signal_type) AND (p2.entry_kind = e.entry_kind))))
+          ORDER BY (p2.event_id = e.id) DESC, p2.created_at DESC, p2.id DESC
+         LIMIT 1) p ON (true))
   WHERE ((e.entry_kind = 'touch'::text) AND (e.in_trade OR e.in_watch) AND (e.config_hash = current_setting('capitalscan.default_config_hash'::text, true)));
 
 
@@ -1538,59 +1834,16 @@ CREATE VIEW public.v_ticker_events AS
     e.era,
     e.split_key,
     e.in_trade,
-    false AS pending
+        CASE
+            WHEN (e.entry_kind = 'touch'::text) THEN e.in_trade
+            ELSE false
+        END AS pending,
+    e.in_watch
    FROM (public.events e
      JOIN public.tickers t ON ((t.ticker = e.ticker)))
-  WHERE ((e.config_hash = current_setting('capitalscan.default_config_hash'::text, true)) AND (e.entry_kind = 'next_open'::text))
-UNION ALL
- SELECT e.ticker,
-    t.sector,
-    e.id,
-    e.signal_date,
-    e.signal_type,
-    e.signal_types_all,
-    e.signal_strength,
-    e.cluster_id,
-    e.seq_in_cluster,
-    e.is_cluster_head,
-    e.bb_pctb,
-    e.k_full,
-    e.k_fast,
-    e.dd_52w,
-    e.dd_bucket,
-    e.above_sma200,
-    e.vix_close,
-    e.days_to_earnings,
-    e.entry_kind,
-    e.entry_date,
-    e.entry_price,
-    e.entry_gapped,
-    e.exit_date,
-    e.exit_price,
-    e.exit_reason,
-    e.holding_days,
-    e.ambiguous,
-    e.gross_ret,
-    e.net_ret,
-    e.mfe,
-    e.mae,
-    e.time_to_mfe,
-    e.capture_ratio,
-    e.touched_2pct,
-    e.touched_3pct,
-    e.touched_5pct,
-    e.touched_10pct,
-    e.day_touched_5pct,
-    e.earnings_in_window,
-    e.era,
-    e.split_key,
-    e.in_trade,
-    e.in_trade AS pending
-   FROM (public.events e
-     JOIN public.tickers t ON ((t.ticker = e.ticker)))
-  WHERE ((e.config_hash = current_setting('capitalscan.default_config_hash'::text, true)) AND (e.entry_kind = 'touch'::text) AND (NOT (EXISTS ( SELECT 1
+  WHERE ((e.config_hash = current_setting('capitalscan.default_config_hash'::text, true)) AND ((e.entry_kind = 'next_open'::text) OR ((e.entry_kind = 'touch'::text) AND (NOT (EXISTS ( SELECT 1
            FROM public.events n
-          WHERE ((n.config_hash = e.config_hash) AND (n.ticker = e.ticker) AND (n.signal_date = e.signal_date) AND (n.signal_type = e.signal_type) AND (n.entry_kind = 'next_open'::text))))));
+          WHERE ((n.config_hash = e.config_hash) AND (n.ticker = e.ticker) AND (n.signal_date = e.signal_date) AND (n.signal_type = e.signal_type) AND (n.entry_kind = 'next_open'::text))))))));
 
 
 ALTER VIEW public.v_ticker_events OWNER TO capscan;
@@ -1646,14 +1899,15 @@ CREATE VIEW public.v_watchlist AS
     e.dd_bucket,
     e.above_sma200,
     e.seq_in_cluster,
-    e.cofire_count,
+    ec.cofire_count,
     t.sector,
     u.watch_reason,
     u.mcap_usd,
     u.crit_rel_return,
     u.crit_above_sma200,
     u.crit_sma200_slope
-   FROM ((public.events e
+   FROM (((public.events e
+     LEFT JOIN public.event_cofire ec ON (((ec.config_hash = e.config_hash) AND (ec.signal_date = e.signal_date) AND (ec.signal_type = e.signal_type))))
      JOIN public.tickers t ON ((t.ticker = e.ticker)))
      JOIN LATERAL ( SELECT u2.watch_reason,
             u2.mcap_usd,
@@ -1716,6 +1970,13 @@ ALTER TABLE ONLY public.predictions ALTER COLUMN id SET DEFAULT nextval('public.
 --
 
 ALTER TABLE ONLY public.signal_reports ALTER COLUMN id SET DEFAULT nextval('public.signal_reports_id_seq'::regclass);
+
+
+--
+-- Name: ticker_requests id; Type: DEFAULT; Schema: public; Owner: capscan
+--
+
+ALTER TABLE ONLY public.ticker_requests ALTER COLUMN id SET DEFAULT nextval('public.ticker_requests_id_seq'::regclass);
 
 
 --
@@ -1791,6 +2052,14 @@ ALTER TABLE ONLY public.earnings
 
 
 --
+-- Name: event_cofire event_cofire_pkey; Type: CONSTRAINT; Schema: public; Owner: capscan
+--
+
+ALTER TABLE ONLY public.event_cofire
+    ADD CONSTRAINT event_cofire_pkey PRIMARY KEY (config_hash, signal_date, signal_type);
+
+
+--
 -- Name: events events_config_hash_ticker_signal_date_signal_type_entry_kin_key; Type: CONSTRAINT; Schema: public; Owner: capscan
 --
 
@@ -1807,6 +2076,30 @@ ALTER TABLE ONLY public.events
 
 
 --
+-- Name: fetch_ledger fetch_ledger_pkey; Type: CONSTRAINT; Schema: public; Owner: capscan
+--
+
+ALTER TABLE ONLY public.fetch_ledger
+    ADD CONSTRAINT fetch_ledger_pkey PRIMARY KEY (source, ticker);
+
+
+--
+-- Name: forward_log_exclusions forward_log_exclusions_pkey; Type: CONSTRAINT; Schema: public; Owner: capscan
+--
+
+ALTER TABLE ONLY public.forward_log_exclusions
+    ADD CONSTRAINT forward_log_exclusions_pkey PRIMARY KEY (prediction_id);
+
+
+--
+-- Name: forward_log_slot_links forward_log_slot_links_pkey; Type: CONSTRAINT; Schema: public; Owner: capscan
+--
+
+ALTER TABLE ONLY public.forward_log_slot_links
+    ADD CONSTRAINT forward_log_slot_links_pkey PRIMARY KEY (prediction_id);
+
+
+--
 -- Name: indicators indicators_pkey; Type: CONSTRAINT; Schema: public; Owner: capscan
 --
 
@@ -1820,6 +2113,14 @@ ALTER TABLE ONLY public.indicators
 
 ALTER TABLE ONLY public.market_days
     ADD CONSTRAINT market_days_pkey PRIMARY KEY (ts);
+
+
+--
+-- Name: model_artifact model_artifact_pkey; Type: CONSTRAINT; Schema: public; Owner: capscan
+--
+
+ALTER TABLE ONLY public.model_artifact
+    ADD CONSTRAINT model_artifact_pkey PRIMARY KEY (config_hash);
 
 
 --
@@ -1943,6 +2244,14 @@ ALTER TABLE ONLY public.signal_reports
 
 
 --
+-- Name: ticker_requests ticker_requests_pkey; Type: CONSTRAINT; Schema: public; Owner: capscan
+--
+
+ALTER TABLE ONLY public.ticker_requests
+    ADD CONSTRAINT ticker_requests_pkey PRIMARY KEY (id);
+
+
+--
 -- Name: tickers tickers_pkey; Type: CONSTRAINT; Schema: public; Owner: capscan
 --
 
@@ -1995,10 +2304,31 @@ CREATE INDEX events_lookup ON public.events USING btree (signal_type, split_key,
 
 
 --
+-- Name: events_modified_at; Type: INDEX; Schema: public; Owner: capscan
+--
+
+CREATE INDEX events_modified_at ON public.events USING btree (config_hash, modified_at) WHERE (modified_at IS NOT NULL);
+
+
+--
+-- Name: events_ticker_confluence; Type: INDEX; Schema: public; Owner: capscan
+--
+
+CREATE INDEX events_ticker_confluence ON public.events USING btree (config_hash, ticker, signal_date DESC, id) INCLUDE (entry_kind, signal_type, entry_date, exit_date, net_ret) WHERE ((signal_types_all && ARRAY['confluence_high'::text, 'confluence_low'::text]) AND (entry_kind = ANY (ARRAY['next_open'::text, 'touch'::text])));
+
+
+--
 -- Name: events_ticker_date; Type: INDEX; Schema: public; Owner: capscan
 --
 
 CREATE INDEX events_ticker_date ON public.events USING btree (ticker, signal_date);
+
+
+--
+-- Name: forward_log_slot_links_superseded; Type: INDEX; Schema: public; Owner: capscan
+--
+
+CREATE INDEX forward_log_slot_links_superseded ON public.forward_log_slot_links USING btree (superseded_prediction_id);
 
 
 --
@@ -2016,10 +2346,87 @@ CREATE INDEX indicators_ts_idx ON public.indicators USING btree (ts);
 
 
 --
+-- Name: ix_events_deleted_hash_at; Type: INDEX; Schema: public; Owner: capscan
+--
+
+CREATE INDEX ix_events_deleted_hash_at ON public.events_deleted USING btree (config_hash, deleted_at);
+
+
+--
+-- Name: predictions_config_as_of; Type: INDEX; Schema: public; Owner: capscan
+--
+
+CREATE INDEX predictions_config_as_of ON public.predictions USING btree (config_hash, as_of DESC);
+
+
+--
+-- Name: predictions_event_id; Type: INDEX; Schema: public; Owner: capscan
+--
+
+CREATE UNIQUE INDEX predictions_event_id ON public.predictions USING btree (event_id);
+
+
+--
+-- Name: predictions_model_scored; Type: INDEX; Schema: public; Owner: capscan
+--
+
+CREATE INDEX predictions_model_scored ON public.predictions USING btree (config_hash, as_of) WHERE model_scored;
+
+
+--
+-- Name: predictions_natural_key; Type: INDEX; Schema: public; Owner: capscan
+--
+
+CREATE INDEX predictions_natural_key ON public.predictions USING btree (config_hash, ticker, as_of, signal_type, entry_kind);
+
+
+--
+-- Name: predictions_ticker_as_of; Type: INDEX; Schema: public; Owner: capscan
+--
+
+CREATE INDEX predictions_ticker_as_of ON public.predictions USING btree (ticker, as_of DESC);
+
+
+--
+-- Name: signal_reports_ticker_et_date; Type: INDEX; Schema: public; Owner: capscan
+--
+
+CREATE INDEX signal_reports_ticker_et_date ON public.signal_reports USING btree (ticker, (((fired_at AT TIME ZONE 'America/New_York'::text))::date), fired_at DESC);
+
+
+--
+-- Name: ticker_requests_one_open; Type: INDEX; Schema: public; Owner: capscan
+--
+
+CREATE UNIQUE INDEX ticker_requests_one_open ON public.ticker_requests USING btree (symbol) WHERE (status = ANY (ARRAY['pending'::text, 'running'::text]));
+
+
+--
+-- Name: ticker_requests_symbol; Type: INDEX; Schema: public; Owner: capscan
+--
+
+CREATE INDEX ticker_requests_symbol ON public.ticker_requests USING btree (symbol, requested_at DESC);
+
+
+--
 -- Name: universe_config_ticker_asof_idx; Type: INDEX; Schema: public; Owner: capscan
 --
 
 CREATE INDEX universe_config_ticker_asof_idx ON public.universe USING btree (config_hash, ticker, as_of DESC);
+
+
+--
+-- Name: events events_log_deleted; Type: TRIGGER; Schema: public; Owner: capscan
+--
+
+CREATE TRIGGER events_log_deleted AFTER DELETE ON public.events REFERENCING OLD TABLE AS gone FOR EACH STATEMENT EXECUTE FUNCTION public.events_log_deleted();
+
+
+--
+-- Name: events events_stamp_modified_at; Type: TRIGGER; Schema: public; Owner: capscan
+--
+
+CREATE TRIGGER events_stamp_modified_at BEFORE INSERT OR UPDATE ON public.events FOR EACH ROW EXECUTE FUNCTION public.events_stamp_modified_at();
 
 
 --
@@ -2060,6 +2467,30 @@ ALTER TABLE ONLY public.corporate_actions
 
 ALTER TABLE ONLY public.events
     ADD CONSTRAINT events_run_id_fkey FOREIGN KEY (run_id) REFERENCES public.runs(run_id);
+
+
+--
+-- Name: fetch_ledger fetch_ledger_ticker_fkey; Type: FK CONSTRAINT; Schema: public; Owner: capscan
+--
+
+ALTER TABLE ONLY public.fetch_ledger
+    ADD CONSTRAINT fetch_ledger_ticker_fkey FOREIGN KEY (ticker) REFERENCES public.tickers(ticker);
+
+
+--
+-- Name: forward_log_exclusions forward_log_exclusions_prediction_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: capscan
+--
+
+ALTER TABLE ONLY public.forward_log_exclusions
+    ADD CONSTRAINT forward_log_exclusions_prediction_id_fkey FOREIGN KEY (prediction_id) REFERENCES public.predictions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: forward_log_slot_links forward_log_slot_links_prediction_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: capscan
+--
+
+ALTER TABLE ONLY public.forward_log_slot_links
+    ADD CONSTRAINT forward_log_slot_links_prediction_id_fkey FOREIGN KEY (prediction_id) REFERENCES public.predictions(id) ON DELETE CASCADE;
 
 
 --
@@ -2131,6 +2562,13 @@ GRANT SELECT ON TABLE public.bars TO capscan_ro;
 
 
 --
+-- Name: TABLE bars_5m; Type: ACL; Schema: public; Owner: capscan
+--
+
+GRANT SELECT ON TABLE public.bars_5m TO capscan_ro;
+
+
+--
 -- Name: TABLE bars_live; Type: ACL; Schema: public; Owner: capscan
 --
 
@@ -2166,10 +2604,45 @@ GRANT SELECT ON TABLE public.earnings TO capscan_ro;
 
 
 --
+-- Name: TABLE event_cofire; Type: ACL; Schema: public; Owner: capscan
+--
+
+GRANT SELECT ON TABLE public.event_cofire TO capscan_ro;
+
+
+--
 -- Name: TABLE events; Type: ACL; Schema: public; Owner: capscan
 --
 
 GRANT SELECT ON TABLE public.events TO capscan_ro;
+
+
+--
+-- Name: TABLE events_deleted; Type: ACL; Schema: public; Owner: capscan
+--
+
+GRANT SELECT ON TABLE public.events_deleted TO capscan_ro;
+
+
+--
+-- Name: TABLE fetch_ledger; Type: ACL; Schema: public; Owner: capscan
+--
+
+GRANT SELECT ON TABLE public.fetch_ledger TO capscan_ro;
+
+
+--
+-- Name: TABLE forward_log_exclusions; Type: ACL; Schema: public; Owner: capscan
+--
+
+GRANT SELECT ON TABLE public.forward_log_exclusions TO capscan_ro;
+
+
+--
+-- Name: TABLE forward_log_slot_links; Type: ACL; Schema: public; Owner: capscan
+--
+
+GRANT SELECT ON TABLE public.forward_log_slot_links TO capscan_ro;
 
 
 --
@@ -2184,6 +2657,13 @@ GRANT SELECT ON TABLE public.indicators TO capscan_ro;
 --
 
 GRANT SELECT ON TABLE public.market_days TO capscan_ro;
+
+
+--
+-- Name: TABLE model_artifact; Type: ACL; Schema: public; Owner: capscan
+--
+
+GRANT SELECT ON TABLE public.model_artifact TO capscan_ro;
 
 
 --
@@ -2285,6 +2765,13 @@ GRANT SELECT ON TABLE public.signal_reports TO capscan_ro;
 
 
 --
+-- Name: TABLE ticker_requests; Type: ACL; Schema: public; Owner: capscan
+--
+
+GRANT SELECT ON TABLE public.ticker_requests TO capscan_ro;
+
+
+--
 -- Name: TABLE tickers; Type: ACL; Schema: public; Owner: capscan
 --
 
@@ -2324,6 +2811,13 @@ GRANT SELECT ON TABLE public.v_events TO capscan_ro;
 --
 
 GRANT SELECT ON TABLE public.v_forward TO capscan_ro;
+
+
+--
+-- Name: TABLE v_listing; Type: ACL; Schema: public; Owner: capscan
+--
+
+GRANT SELECT ON TABLE public.v_listing TO capscan_ro;
 
 
 --
