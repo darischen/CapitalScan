@@ -9322,3 +9322,64 @@ targets and lose significance in all six. The two-indicator hypothesis
 does not stand as a standalone claim. The engine, the forward log and the
 model's ranking (ADR 174, `RESULTS` 2026-09-27) are what remain, as the
 kill section anticipated.
+
+## 2026-12-13 — An expected return built from the published probabilities runs four times high on the forward log
+
+BACKLOG item 5 and the DECISIONS open item "Wire `P(stop)` into
+`expected_net_return`". No `run_id`: a read-only measurement over
+`wivie`'s research store, generation `f183b0f5209a4677`. Script and log in
+`scripts/hist/e-net-ret-forward-2026-12-13/`.
+
+**What was scored.** The formula option B would ship,
+
+    E[net_ret] = P(target) x gain + P(stop) x loss + P(neither) x other
+
+with P(target) the published `p_touch_5`, P(stop) the historical stop rate
+by stop-distance decile (`2 x atr_14 / entry_price`, 0.276 in the tightest
+decile to 0.180 in the widest), and the payoffs the mean `net_ret` per exit
+bucket and side. Table and payoffs were fit on touch-entry `in_trade` exits
+before 2026-07-27. Scored on 6,639 resolved, in-population forward-log
+predictions, signals 2026-07-27 to 2026-12-10, 97 signal days, 13 weekly
+models. Intervals are cluster-robust by signal date, which ADR 209 finds
+overconfident: five months is too few month blocks for its estimator.
+
+| | n | n_eff | stated | realised, 95% CI |
+|---|---:|---:|---:|---:|
+| E[net_ret], all | 6,639 | 609 | +1.31% | +0.36% (−0.04 to +0.77) |
+| E[net_ret], long | 3,518 | 260 | +1.46% | +0.26% (−0.41 to +0.93) |
+| E[net_ret], short | 3,121 | 637 | +1.13% | +0.48% (+0.12 to +0.83) |
+| P(target) as `p_touch_5` | 6,639 | 663 | 0.415 | 0.335 (0.299 to 0.371) |
+| P(stop), decile table | 6,639 | 1,116 | 0.202 | 0.201 (0.177 to 0.224) |
+
+**1. The level is wrong and the sign carries nothing.** 95% of rows state
+a positive E. The monthly mean stated +1.05% to +1.77% every month, while
+September realised −0.22% and October −0.53%.
+
+**2. Two sources, about equal.** For longs, the formula at the realised
+exit rates with the historical payoffs gives +0.90%: 0.56 points of the
+gap are `p_touch_5`'s level and 0.64 are the payoffs. For shorts the
+split is 0.30 and 0.36. Forward stops lost −7.21% long and −5.88% short
+against −5.50% and −4.49% in history, and long timeouts −0.65% against
+the +0.37% "other" bucket.
+
+**3. The stop payoff drift is explained, the rest is not.** Forward stops
+sat wider, 6.36% from entry against 4.92% long (5.99% against 4.05%
+short), because ATR rose. The loss past the stop level held: −0.62% and
+−0.51% forward, −0.57% and −0.45% historically. A per-row stop payoff of
+`-(stop distance) - ~0.55%` would track it. `p_touch_5`'s level follows
+the market (7.5 points low in July, 14.5 high in September, 1 high in
+November) under weekly refits, and the timeout payoff drifts with it.
+
+**4. P(stop) from the table holds its level** (0.202 stated, 0.201
+realised), and it varies little between rows, so it adds almost nothing
+to the ranking.
+
+**5. The ranking survives.** By quintile of E, realised net return is
+−0.16%, +0.04%, −0.02%, +0.13% and **+1.82%**. That is `p_touch_5`'s
+ranking: the top fifth carries the whole return.
+
+**Decision (owner, 2026-12-13).** Closed, not wired. The published
+probabilities, with their recent stated-against-realised rows in the
+modal, tell a reader more than a single expected return whose level is
+off by a factor of four. `research.predict.expected_net_return` stays
+uncalled.
