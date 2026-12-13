@@ -15,6 +15,7 @@ import pandas as pd
 import yfinance as yf
 from yfinance.data import YfData
 
+from capitalscan.core.config import DEFAULT_FIVE_MINUTE_BARS
 from capitalscan.jobs.fetch.base import cached, rate_limited, with_retry
 
 RATE_LIMIT_PER_SEC = 0.5
@@ -400,13 +401,16 @@ def _download_hourly_batch(tickers: list[str], start: date, end: date) -> pd.Dat
     )
 
 
-def _shape_hourly(raw: pd.DataFrame, ticker: str) -> pd.DataFrame:
+def _shape_hourly(raw: pd.DataFrame, ticker: str, last_bar: str = "16:00") -> pd.DataFrame:
     """Raw hourly frame -> the project's hourly shape, for one ticker.
 
     Extracted verbatim from `_fetch_hourly_window` so the batched and
     per-ticker paths cannot drift: the session filter and the timezone
     normalisation are the parts that would silently differ, and a
     difference there changes which bars a band comparison sees.
+
+    `last_bar` is the latest bar start kept. The 5-minute capture passes
+    15:55 (ADR 218): a bar starting at 16:00 would be the after-hours one.
     """
     if raw.empty:
         return _empty_hourly_frame()
@@ -422,7 +426,7 @@ def _shape_hourly(raw: pd.DataFrame, ticker: str) -> pd.DataFrame:
         else idx.tz_convert("America/New_York")
     )
     df.index = idx
-    df = df.between_time("09:30", "16:00")
+    df = df.between_time("09:30", last_bar)
     if df.empty:
         return _empty_hourly_frame()
 
@@ -547,6 +551,109 @@ def fetch_bars_hourly(ticker: str, start: date, end: date) -> pd.DataFrame:
         .sort_values("ts")
         .reset_index(drop=True),
     )
+
+
+# ============ 5-minute bars (ADR 218) ============
+
+
+def _five_min_last_bar() -> str:
+    """'15:55': the regular session's last 5-minute bar start, from config."""
+    p = DEFAULT_FIVE_MINUTE_BARS
+    minute = p.regular_close_minute_et - p.bar_minutes
+    return f"{minute // 60:02d}:{minute % 60:02d}"
+
+
+@rate_limited(per_sec=RATE_LIMIT_PER_SEC)
+@with_retry
+def _download_5m_batch(tickers: list[str], start: date, end: date) -> pd.DataFrame:
+    """One 5-minute request for many tickers, `end` inclusive as everywhere
+    else here. yfinance still sends one request per symbol; the batch paces
+    the rate limiter. `auto_adjust=False` as for hourly: Yahoo's `Close`
+    is split-adjusted, `Adj Close` adds dividends, and only the first is
+    stored."""
+    return cast(
+        pd.DataFrame,
+        yf.download(
+            tickers,
+            start=start,
+            end=end + timedelta(days=1),
+            interval="5m",
+            auto_adjust=False,
+            actions=False,
+            group_by="ticker",
+            threads=False,
+            progress=False,
+        ),
+    )
+
+
+def _shape_5m(raw: pd.DataFrame, ticker: str) -> pd.DataFrame:
+    """`_shape_hourly` with the 15:55 cut, then without the padding rows.
+
+    A multi-ticker download indexes every symbol on the union of all their
+    timestamps, so a symbol with no trade in some interval gets a row of
+    NaN there: CBSH had 13 in the probe's 59 days. Yahoo served no bar,
+    so there is no null to log (invariant 4 is about a served row with a
+    missing value, which `core.bars_5m.validate_5m` rejects).
+    """
+    shaped = _shape_hourly(raw, ticker, last_bar=_five_min_last_bar())
+    if shaped.empty:
+        return shaped
+    padding = shaped[["open", "high", "low", "close"]].isna().all(axis=1)
+    return shaped.loc[~padding].reset_index(drop=True)
+
+
+# `yahoo_5m_v1`: a source of its own (CLAUDE.md). Every 5-minute window ends
+# inside `RECENT_WINDOW_DAYS` of today, because Yahoo serves nothing older
+# than 60 days, so `_window_is_recent` bypasses the cache on every call the
+# capture makes. The decorator keeps the shape every bar fetcher has.
+@cached(source="yahoo_5m_v1", key_fn=_hourly_batch_key, bypass_fn=_window_is_recent)
+def _fetch_5m_window_batch(tickers: list[str], start: date, end: date) -> pd.DataFrame:
+    """One window for a batch, long-form, with the per-ticker retry
+    `_fetch_hourly_window_batch` has: a symbol absent from the batch is
+    asked for alone before it counts as having no bars."""
+    raw = _download_5m_batch(tickers, start, end)
+    frames: list[pd.DataFrame] = []
+    missing: list[str] = []
+    for ticker in tickers:
+        shaped = _shape_5m(_extract_ticker_frame(raw, ticker), ticker)
+        if shaped.empty:
+            missing.append(ticker)
+        else:
+            frames.append(shaped)
+    for ticker in missing:
+        shaped = _shape_5m(
+            _extract_ticker_frame(_download_5m_batch([ticker], start, end), ticker), ticker
+        )
+        if not shaped.empty:
+            frames.append(shaped)
+    if not frames:
+        return _empty_hourly_frame()
+    return cast(pd.DataFrame, pd.concat(frames, ignore_index=True))
+
+
+def fetch_bars_5m_many(
+    tickers: list[str], start: date, end: date, batch_size: int = DAILY_BATCH_SIZE
+) -> dict[str, pd.DataFrame]:
+    """5-minute regular-session bars, `start` to `end` inclusive, per ticker.
+
+    One window: the caller keeps `start` inside Yahoo's 59 days
+    (`core.bars_5m.plan_fetch`). A ticker with no bars is absent from the
+    result, as in `fetch_bars_hourly_many`.
+    """
+    out: dict[str, pd.DataFrame] = {}
+    for batch in _split_batches(tickers, batch_size):
+        got = _fetch_5m_window_batch(batch, start, end)
+        if got.empty:
+            continue
+        for ticker, sub in got.groupby("ticker", sort=False):
+            out[str(ticker)] = cast(
+                pd.DataFrame,
+                sub.drop_duplicates(subset=["ticker", "ts"])
+                .sort_values("ts")
+                .reset_index(drop=True),
+            )
+    return out
 
 
 @rate_limited(per_sec=RATE_LIMIT_PER_SEC)

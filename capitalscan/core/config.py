@@ -1128,6 +1128,55 @@ DEFAULT_VENDOR_AUDIT = VendorAuditParams()
 
 
 @dataclass(frozen=True)
+class FiveMinuteBarsParams:
+    """Yahoo's 5-minute bars, captured nightly into `bars_5m` (ADR 218).
+
+    Standalone, like `VendorAuditParams`: nothing here reaches a backtest,
+    so none of it belongs in `Config` or moves `config_hash`.
+
+    **`window_days` (59).** Yahoo refuses a 5-minute request that starts 60
+    days or more before now. Probed 2026-12-13: a start of 2026-10-14 failed
+    with "The requested range must be within the last 60 days", 2026-10-15
+    returned 41 sessions. The start is a date, read as midnight ET, so 59
+    holds at any time of day.
+
+    **The session's geometry, in minutes after midnight ET.** A regular
+    session closes at 16:00 and a half day at 13:00
+    (`trading_days.is_early_close`); the last bar starts one bar before the
+    close. The probe found bars from 09:30 to 15:55 and none at 16:00.
+
+    **`batch_size` (100).** Symbols per `yf.download` call, the same 100 as
+    `yahoo.DAILY_BATCH_SIZE`. yfinance sends one request per symbol either
+    way: the batch only paces the rate limiter.
+
+    **`write_chunk` (100).** Tickers buffered per `bars_5m` upsert, as
+    `ingest.HOURLY_WRITE_CHUNK`. A day is about 7,800 rows a chunk, the
+    59-day backfill about 320,000.
+
+    **`split_match_tolerance` (0.005).** How close a day's 5-minute high and
+    low must sit to the stored daily bar, times one known factor, when a
+    split falls between the bar and the fetch. The same 0.005 as
+    `HourlySplitDetection.repair_match_tolerance`, which was measured over
+    324,710 hourly days (p99 0.0018). The probe's widest 5-minute miss was
+    SITM's 0.9962 against its daily high. A day near no factor, or near two,
+    is rejected rather than guessed (invariant 4). Days with no split
+    pending are not tested: the nightly fetches on the session's own day,
+    when its daily bar may not have settled (ADR 202).
+    """
+
+    window_days: int = 59
+    bar_minutes: int = 5
+    regular_close_minute_et: int = 960
+    early_close_minute_et: int = 780
+    batch_size: int = 100
+    write_chunk: int = 100
+    split_match_tolerance: float = 0.005
+
+
+DEFAULT_FIVE_MINUTE_BARS = FiveMinuteBarsParams()
+
+
+@dataclass(frozen=True)
 class BenchmarkParams:
     """Session 13's benchmark arms (DESIGN §6.4-§6.6, ADRs 012, 017, 032, 061).
 

@@ -488,6 +488,14 @@ under the nightly lock. Report only: `reports/vendor_audit/<date>.md`, a
 `bars`. EMBJ and LBRDA sit under "Yahoo's side" by design: the stored rows
 are right and Yahoo's are not (owner, 2026-12-09). → `OPERATIONS.md`
 
+**`bars_5m` holds Yahoo's 5-minute bars, on `wivie` only** (since
+2026-12-13, ADR 218). Yahoo keeps 60 days of them, so the nightly's
+`bars_5m` step fetches each session after its close, every active ticker,
+about 112,000 rows a session. The 19:00 and 05:30 chains find it done and
+skip. Never synced, never backed up, restored empty on the workstation:
+query it on `wivie`. Prices sit on the `fetched_on` scale and volume as
+traded, so read it through `core.bars_5m.to_current_scale`. → `OPERATIONS.md`
+
 **A company keeps one symbol** (ADR 207). When a ticker changes symbol, the new
 one carries the history and the old one retires: inactive, delisted at its
 last bar, its events and universe rows deleted except the ones the forward log
