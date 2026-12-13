@@ -497,9 +497,12 @@ def expected_net_return(
     not pretend otherwise -- it takes both probabilities from the caller.
     A trade can reach the target before it reaches the stop, so the two
     events are not independent and `P(stop)` is not `P(trough <= stop)`.
-    The ordering is in `path` and measuring it is separate work. Until
-    then this is the arithmetic, not an estimate, and nothing calls it from
-    the serving path. → `BACKLOG.md`
+    **Measured and not wired (RESULTS 2026-09-27, 2026-12-13).** With the
+    historical stop-rate table for `p_stop` and `p_touch_5` for
+    `p_target`, it states +1.31% per trade on the forward log against
+    +0.36% realised: the level of `p_touch_5` and the payoffs both drift
+    with the market. Nothing calls it. The owner closed the item on
+    2026-12-13 in favour of the published probabilities.
     """
     p_neither = max(0.0, 1.0 - p_target - p_stop)
     return p_target * target_pct + p_stop * stop_pct + p_neither * timeout_pct
