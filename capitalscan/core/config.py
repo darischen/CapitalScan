@@ -1169,6 +1169,19 @@ class WsRefreshParams:
 
     **`review_timeout_seconds`.** How long the headless Claude Code review
     of an attention file may run.
+
+    **`probe_timeout_seconds`, `docker_probe_seconds`.** How long the check
+    for a running database and for a running Docker waits. With Docker
+    Desktop stopped, WSL's `wslrelay` still holds port 5432 and accepts
+    connections nothing answers: an unbounded connect took 263 s to fail on
+    2026-12-13, which delayed the restart by four minutes.
+
+    **`stalled_hours`.** A start that finds another run holding the lock
+    writes one attention file once the state file has not moved for this
+    long. `Stop-ScheduledTask` ends only the PowerShell wrapper, so the run
+    it started carries on as an orphan (2026-12-13); a hung orphan would
+    hold the lock until the next reboot while every start exits quietly.
+    The longest step, the copy, took 25 minutes at 20 Mbit/s.
     """
 
     source_ssh: str = "daris@192.168.1.12"
@@ -1193,6 +1206,9 @@ class WsRefreshParams:
     docker_start_seconds: int = 300
     database_start_seconds: int = 120
     review_timeout_seconds: int = 1800
+    probe_timeout_seconds: int = 5
+    docker_probe_seconds: int = 60
+    stalled_hours: int = 8
 
 
 DEFAULT_WS_REFRESH = WsRefreshParams()

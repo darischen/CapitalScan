@@ -2141,6 +2141,40 @@ files at start (`.claude/settings.json`).
 week has one. `--stop-at <step>`, `copy:<n>` or `swap:<n>` stops a run where
 a kill would, for testing the resume.
 
+**The first automated run, 2026-12-13, through every interruption.** The
+week of 2026-12-12, started 05:49 PT and interrupted on purpose at each
+step that holds state. The workstation was never shut down: a hard
+`taskkill /F /T` of the process tree stands in for a power cut.
+
+| interruption | what the next start did |
+|---|---|
+| a run from the week before, stuck at `copy`, with dump folders on both machines and a staging database | discarded all three, then started this week from scratch |
+| `--stop-at copy:5`, five files in | resumed at the sixth |
+| hard kill 305,725,440 bytes into a 2.36 GB file | resumed that file at byte 305,725,440 (Task Scheduler start, Windows' own `ssh`); every md5 matched |
+| hard kill 90 s into the restore | dropped the half-restored staging copy and restored again |
+| Docker Desktop and the container stopped, as after a reboot | started both, then restored |
+| an active query, then a fresh idle connection, on the database at the swap | deferred, exit 0 (throwaway databases, the real `step_swap`) |
+| `--stop-at swap:1`, between the two renames | ran only the second rename, set the config hash; a third call did nothing |
+| one `runs` row planted on the workstation | kept `capitalscan_pre_refresh_20261213`, wrote the attention file; the headless review queried both copies, called it a disposable test marker and recommended resolve; `resolve` dropped it |
+
+The finished copy matched `wivie`'s on all 36 tables except `bars_5m`
+(excluded, empty) and one `runs` and one `bar_rejects` row that the 05:54
+5-minute run wrote after the 05:49 snapshot. Later starts read `idle`.
+
+**`Stop-ScheduledTask` is not a shutdown.** It ends the PowerShell wrapper
+only: `cscan` and its `pg_restore` carried on as an orphan, and the task
+read `Ready`. That is safe, since a start while the orphan runs exits at the
+job's own lock, but a hung orphan would hold that lock until the next reboot.
+A start that finds the lock held while the state file has not moved for
+eight hours writes `attention\stalled.md`. To end an orphan, `taskkill /F /T`
+its `cscan.exe`.
+
+**With Docker Desktop stopped, port 5432 still answers.** WSL's `wslrelay`
+keeps listening on `127.0.0.1` and `::1` and holds connections nothing
+serves, so a connect hangs: 263 s before `connection timeout expired`. The
+database check now gives up after five seconds an address, 13 s in all,
+and starts Docker Desktop; it took four minutes the first time.
+
 ## The nightly ticker refresh blanked `tickers` metadata (2026-09-01 to 2026-10-15)
 
 **Symptom.** Found comparing the old workstation copy against a refresh:

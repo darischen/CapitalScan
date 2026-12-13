@@ -979,6 +979,13 @@ level 9: 2,665,946,778 bytes in 512 s, 400 MB less than level 3 for 291 s
 more of dumping, which saves only about 167 s of copying at 2.4 MB/s. The
 automated refresh uses zstd level 3.
 
+**The first automated run, 2026-12-13** (interrupted on purpose, OPERATIONS):
+dump on `wivie` 250 s for 3,585,532,369 bytes (zstd level 3, 17% under the
+manual run's 4.32 GB), copy about 25 minutes over three attempts (the last
+1,237 s for 28 of 36 files), restore 454 s, verify 11 s, compare 28 s,
+vacuum 34 s, swap and grants under a second, headless review 87 s. About 45
+minutes of work without the interruptions.
+
 ## `cscan vendor-audit` (ADR 216)
 
 **First full run through the command on `wivie`, 2026-12-09: 7m31s**
