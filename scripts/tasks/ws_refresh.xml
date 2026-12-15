@@ -53,8 +53,12 @@
   </Settings>
   <Actions>
     <Exec>
-      <Command>powershell.exe</Command>
-      <Arguments>-NoProfile -ExecutionPolicy Bypass -File "{{REPO}}\scripts\run_ws_refresh.ps1"</Arguments>
+      <!-- A headless console, so the twelve starts a day open no window.
+           conhost does not pass the exit code on, so Task Scheduler
+           records 0 for every run: run_ws_refresh.ps1 writes the real code
+           to reports\ws_refresh\scheduler.log. -->
+      <Command>conhost.exe</Command>
+      <Arguments>--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File "{{REPO}}\scripts\run_ws_refresh.ps1"</Arguments>
       <WorkingDirectory>{{REPO}}</WorkingDirectory>
     </Exec>
   </Actions>

@@ -9,7 +9,9 @@
 # Two Windows traps this avoids (CLAUDE.md): a native exe's stderr is
 # terminating under $ErrorActionPreference = 'Stop', so the call runs under
 # 'Continue', and Task Scheduler records success for a failed job unless the
-# script exits with the job's code.
+# script exits with the job's code. The task now runs this under a headless
+# conhost (no window), which loses that code anyway, so the last line below
+# also logs it.
 
 $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
@@ -33,4 +35,8 @@ $code = $LASTEXITCODE
 $ErrorActionPreference = $prev
 
 if ($null -eq $code) { $code = 0 }
+# The task starts this under `conhost --headless`, which drops the exit
+# code, so Task Scheduler's Last Run Result reads 0 for every run. This line
+# is the record of a failure: read it, not the task's result.
+Add-Content -Path $log -Value ("{0} exit {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $code) -Encoding utf8
 exit $code
