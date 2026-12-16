@@ -1492,8 +1492,8 @@ Display only: MSGS is in neither universe and its 8 predictions since
 Retired by hand on all three stores, the 2026-11-17 way: `is_active =
 false`, `delisted_on` the last real session, `last_bar` each store's own
 newest daily bar. Every deleted row was saved first to
-`~/backups/retire-2026-12-15/` on `wivie` and the Pi and
-`C:\Users\daris\backups\retire-2026-12-15\` on the workstation. No row
+`~/backups/retire-2026-12-15/` on each store; the owner had those copies
+deleted on 2026-12-16, since every row in them was wrong data. No row
 was referenced by the forward log, a prediction, a signal report, an order
 intent or a live quote.
 
@@ -1525,9 +1525,8 @@ every row deleted on all three stores. On `wivie`: 2,718 bars, 546
 indicators, 981 `bars_5m`, 2,394 events (all generations, none referenced),
 15 universe rows, 2 corporate actions. The workstation, on its 12-11
 copy: 2,701 bars, 544 indicators, 2,392 events. The Pi: 546 bars, 546
-indicators, 1,198 events, 22 universe rows. Backups in
-`~/backups/retire-info-2026-12-16/` on `wivie` and the Pi and
-`C:\Users\daris\backups\retire-info-2026-12-16\` on the workstation. The
+indicators, 1,198 events, 22 universe rows. The backup taken first was
+deleted the same day (owner): every row was the wrong security. The
 finding as recorded:
 
 The listing check's first live run named it: Yahoo's INFO is the Harbor
