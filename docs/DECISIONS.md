@@ -11691,7 +11691,7 @@ Tests: `test_bars_5m_core.py` (the plan, the split match with the probe's ratios
 
 1. `run_bars_5m` takes `end`, the last closed session, and targets the session before it in `trading_days`. So the 13:15 PT chain after the next close fetches a session, about 24 hours late and 72 over a weekend, and the 19:00 and 05:30 chains skip. No request reaches past the target session: an end of today would bring today's provisional bars in beside it. A calendar with no earlier session skips the run. `cscan bars --5m` follows the same rule.
 2. Point 5's "which only a backfill sees" no longer holds. A split whose ex-date is the fetch day now sits between a session and its fetch on the nightly too, and `split_divisors` settles it as it settles the backfill's.
-3. The 12-14 and 12-15 rows, 220,582 of them, were backed up to `~/backups/bars5m-provisional-2026-12-16/` on `wivie`, deleted and fetched again on 2026-12-16 (OPERATIONS).
+3. The 12-14 and 12-15 rows, 220,582 of them, were deleted and fetched again on 2026-12-16, with no backup kept: they held bad volume (OPERATIONS).
 
 Tests: `test_bars_5m_job.py` (the closed session waits a session, the fetch ends at the target, an empty calendar skips).
 

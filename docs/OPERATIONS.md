@@ -2965,13 +2965,13 @@ Prices matched to the stored precision. Found by comparing each session's
 tickers sum past 1.2x, on these two 28.5% and 28.7%. Yahoo served the
 corrected bars 12.5 hours after the close. ADR 218, amended.
 
-The repair, 01:50 PST under the lock: a CSV of the 220,582 rows to
-`~/backups/bars5m-provisional-2026-12-16/` on `wivie` (24 MB, its count
-checked against the table first), the delete, `cscan bars --5m` (4m45s,
-220,574 rows), then `VACUUM (PARALLEL 0, ANALYZE) bars_5m`. GJS, retired
-12-14 with its data kept, needed `cscan bars --5m --tickers GJS`: 7 of its
-8 rows came back. Yahoo no longer serves the eighth (12-14 09:45, zero
-volume), so it lives in the backup only. After the repair, AAPL, MSFT,
+The repair, 01:50 PST under the lock: the delete of the 220,582 rows,
+`cscan bars --5m` (4m45s, 220,574 rows), then `VACUUM (PARALLEL 0,
+ANALYZE) bars_5m`. A CSV of the deleted rows, taken first, was dropped the
+same morning: the rows held bad volume (owner). GJS, retired 12-14 with
+its data kept, needed `cscan bars --5m --tickers GJS`: 7 of its 8 rows came
+back. Yahoo no longer serves the eighth (12-14 09:45, zero volume), which
+existed only in the provisional data. After the repair, AAPL, MSFT,
 NVDA, SPY and TSLA matched a fresh Yahoo read bar for bar, and 3.4% of
 tickers summed past 1.2x on both sessions.
 
