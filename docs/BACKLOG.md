@@ -62,94 +62,6 @@ pull to "keep it in sync" is the mistake.
 
 ## Open
 
-### ~~Capture Yahoo's 5-minute bars on `wivie`~~ BUILT 2026-12-13 (ADR 218)
-
-**Built** in PR #216 and backfilled on `wivie` the same morning: 4,474,645
-bars for 1,440 tickers over 41 sessions, 2026-10-15 to 2026-12-11, in
-24m47s, 672 MB with its index (OPERATIONS, TIMINGS). The nightly's
-`bars_5m` step takes it from here. **Its first fetches, measured:**
-5m02s for 110,266 bars on 2026-12-14 and 4m55s for 110,362 on 12-15
-(13:15 PT chains), 1,434 tickers a session. The premarket chain tops up
-a handful of late bars in about 26 seconds.
-
-**Why now.** Yahoo serves 5-minute bars for the last 60 days and no
-longer, so every session not captured within 60 days is gone for good. The
-finest intraday series research holds is hourly (Yahoo keeps 730 days).
-The poller checks prices every 5 minutes, but `bars_live` keeps one
-running bar per ticker per session, overwritten each check: 27,314 rows
-over 78 sessions on the Pi, 2026-12-13. Nothing stores the checks.
-
-**Sizing** (owner, 2026-12-13), at the ~208 bytes a row `bars_live`
-measures with its index:
-
-| option | rows a day | a year | |
-|---|---|---|---|
-| keep the poller's 5-minute checks, ~336 polled tickers | 26k | ~1.4 GB | gaps when the Pi misses a check |
-| **Yahoo's 5-minute bars, nightly, every active ticker** | **112k** | **~6 GB** | **chosen** |
-| Yahoo's 1-minute bars, nightly | 562k | ~29 GB | Yahoo keeps 7 days |
-
-**Decided.**
-
-- A table of its own, `bars_5m`, not rows in `bars`. Research on `wivie`
-  reads it in place.
-- `wivie` holds the only copy. `cscan sync` never ships it, `cscan backup`
-  never copies it, and the workstation refresh dumps it without its rows
-  (`--exclude-table-data=bars_5m`, ADR 217).
-- **The single-copy risk is accepted.** A session older than 60 days
-  cannot be fetched again, so a lost `wivie` disk loses every captured
-  session before the last 60 days.
-
-**What Yahoo serves, probed 2026-12-13.**
-
-- A start 59 days back works. A start 60 days back fails: "The requested
-  range must be within the last 60 days." A backfill reaches 2026-10-15,
-  41 sessions.
-- 78 bars a regular session, 09:30 to 15:55 ET, none at 16:00. The half
-  day of 2026-11-27 held 42.
-- One HTTP request per ticker, about 0.5 s for 59 days.
-- **Prices are split-adjusted through the day of the fetch.** SOXX (3:1,
-  11-05), SNDK (8:1, 11-20) and SITM (3:1, 12-07) matched the stored daily
-  highs and lows at 1.0000 on every day before the ex-date. CBSH's 1.05 of
-  12-01 left one day 1.05 high.
-- **Volume is not adjusted.** The same days' 5-minute volume summed to
-  0.30, 0.11 and 0.30 of the stored daily volume, one over each ratio.
-- Zero-volume bars are real price moves, not filler: 17 for AAPL in 41
-  sessions, none flat.
-
-### ~~SITM's false 12-07 signal is still in the forward log~~ EXCLUDED 2026-12-08 (owner)
-
-Done on `wivie` at 19:29 PT: `cscan outcomes-exclude 1882834 --reason
-split_corrupt_bars`. Event 389590933 stays. Original entry:
-
-Prediction 1882834 (`bb_lower_touch`, `touch`, `p_touch_3` 0.885,
-in-population) was scored on 2026-12-07 on an event the unadjusted SITM
-history produced and the repaired one does not (OPERATIONS, "SITM's split
-re-fetch returned one row"). It resolves around 2026-12-14. ADR 210's
-precedent is `cscan outcomes-exclude 1882834 --reason split_corrupt_bars`
-on `wivie`; the sync carries it to serving. Its event, 389590933, stays on
-both stores with `touch_level` 368.71 and `in_trade` true, because the
-prediction references it, as EMBJ's and SNDK's did. The 25 cosmetic SITM
-outcomes resolved in the broken window match the pre-break `fwd_ret_5d`
-exactly and need nothing.
-
-### ~~MSGS holds a fake 23% fall on 2026-07-17~~ REPAIRED 2026-12-08, with AVB
-
-Repaired by hand with AVB, the same seam found by the audit of every stored
-close against Yahoo (OPERATIONS, "Every stored daily close checked against
-Yahoo"). Two corrections to the entry below: the audit row is rule
-`split_seam_hand_repaired`, and MSGS has 41 predictions, all cosmetic, of
-which the 4 dated on or after the 10-27 ex-date were excluded. Original
-entry:
-
-The 2026-11-23 split re-fetch (1.328, ex 2026-10-27) wrote 90 adjusted rows
-from 2026-07-17 over 2,811 unadjusted ones, because Yahoo's MSGS series
-starts there: 387.41 on 07-16, 298.85 on 07-17. Its SMA200 and 52-week
-drawdown still span both scales. No re-fetch repairs it. The repair is the
-pre-07-17 daily rows divided by 1.328 and volume multiplied, with a
-`vendor_split_unadjusted` audit row, then `_rebuild_history` for MSGS.
-Display only: MSGS is in neither universe and its 8 predictions since
-2026-11-23 are cosmetic.
-
 ### `add-ticker`'s own history fetch has no coverage check
 
 `refetch_is_complete` guards the nightly's split re-fetch only. `cscan
@@ -170,78 +82,6 @@ ex-date afterwards. **The owner left both as they are (2026-12-09):** the
 stored rows are correct, and the monthly audit lists them under "Yahoo's
 side". If either leaves that list, it was re-fetched onto Yahoo's scale.
 
-### ~~Nine tickers stopped trading, were reused or traded OTC~~ RETIRED 2026-12-15 (owner)
-
-Retired by hand on all three stores, the 2026-11-17 way: `is_active =
-false`, `delisted_on` the last real session, `last_bar` each store's own
-newest daily bar. Every deleted row was saved first to
-`~/backups/retire-2026-12-15/` on `wivie` and the Pi and
-`C:\Users\daris\backups\retire-2026-12-15\` on the workstation. No row
-was referenced by the forward log, a prediction, a signal report, an order
-intent or a live quote.
-
-| ticker | `delisted_on` | what happened |
-|---|---|---|
-| AES | 2026-12-01 | acquired; the 12-01 bar (15.04, 74,496,917 shares) repeated on 12-03 and 12-04, deleted with their indicators, 2 hourly bars, 1 five-minute bar and 9 events that fired or entered on them |
-| TECH | 2026-12-01 | acquired |
-| VAL | 2026-11-30 | acquired; the stale report named it on 12-15 |
-| BNT | 2026-12-02 | stopped trading |
-| OGN | 2026-12-10 | stopped trading |
-| CSRA | 2018-04-03 | CSRA Inc. (General Dynamics bought it) keeps its history and its 2018 universe rows. From 2026-08-12 the symbol was the Cohen & Steers Real Assets Active ETF: 88 daily and 226 hourly bars, 146 five-minute bars, 417 events, the 2026-09-30 universe row and a dividend deleted |
-| NFX | none | Newfield's history was never stored. Every row was the Corgi NFLX 2x Daily ETF, from 2026-07-07: 113 daily, 144 hourly and 44 five-minute bars deleted, `first_bar` and `last_bar` cleared |
-| SBNY | 2026-12-14 | OTC Pink, $0.08 to $0.25. **Data kept** |
-| GJS | 2026-12-14 | a Goldman Sachs STRATS trust, about $23,700 a day. **Data kept** |
-
-**SBNY and GJS keep every row** (owner): their 1,935 and 6,628 events stay
-in the training statistics, so no measured number moves. Removing them would
-need an ADR saying the study holds operating companies plus `ETF_TICKERS`.
-Retiring only stops the fetches and keeps them out of future quarters.
-
-`event_cofire` still counts the deleted events on their dates until the
-next weekly finalize recomputes it. Research logged the 426 deleted events
-in `events_deleted`; serving's were deleted directly.
-
-### ~~INFO is a Harbor ETF, not IHS Markit~~ RETIRED 2026-12-16, rows deleted (owner)
-
-Retired like NFX: inactive, `delisted_on`, `first_bar` and `last_bar` NULL,
-every row deleted on all three stores. On `wivie`: 2,718 bars, 546
-indicators, 981 `bars_5m`, 2,394 events (all generations, none referenced),
-15 universe rows, 2 corporate actions. The workstation, on its 12-11
-copy: 2,701 bars, 544 indicators, 2,392 events. The Pi: 546 bars, 546
-indicators, 1,198 events, 22 universe rows. Backups in
-`~/backups/retire-info-2026-12-16/` on `wivie` and the Pi and
-`C:\Users\daris\backups\retire-info-2026-12-16\` on the workstation. The
-finding as recorded:
-
-The listing check's first live run named it: Yahoo's INFO is the Harbor
-PanAgora Dynamic Large Cap Core ETF (NYSE). IHS Markit, the S&P 500 member
-the symbol came from, merged into S&P Global in 2022, and its history was
-never stored. Every INFO row on `wivie` is the ETF: 546 daily and 2,172
-hourly bars from 2024-10-10, 1,258 live-generation events (2024: 80, 2025:
-648, 2026: 530), `in_train` in the eight quarters 2024-12-31 to 2026-09-30,
-no predictions. Active, no CIK, no `delisted_on`. The NFX case with a
-longer tail. The owner chose deletion: the rows were the wrong security.
-
-### ~~A reused symbol stays active~~ BUILT 2026-12-15: the nightly listing check
-
-CSRA and NFX were ETFs for months under symbols the study holds as
-companies, and SBNY traded OTC. Their bars never stopped, so the stale
-report could not see them. After the stale report, every nightly asks
-Yahoo's batch quote what each active ticker is, about 15 requests and 35
-seconds for 1,432 tickers, and reports three kinds of finding: `type`
-(Yahoo's `quoteType` is not `EQUITY` outside `ETF_TICKERS`, or not `ETF`
-or `INDEX` inside it), `otc` (an over-the-counter venue code) and
-`no_quote` (MSGS today). One `runs` row (`job = 'listing_check'`), one
-`listing_check:` log line per finding. A report, never an action, and a
-failure never fails the nightly. Under 90% of tickers answered fails the
-run as a degraded vendor day instead of reporting absences. Logic in
-`core/listing_check.py`, thresholds in `ListingCheckParams`, IO in
-`jobs/listing_check.py`. What to do when it fires: OPERATIONS.md, "When the
-nightly reports a listing finding".
-
-Not caught by it: GJS, a trust Yahoo lists as `EQUITY` on NYSE. A name or
-CIK rule would be needed for that, and one case does not justify it.
-
 ### `hourly_split_repair` cannot fix a day that mixes two scales (found 2026-12-08)
 
 It matches a whole day: the session's high and low must name the same
@@ -256,496 +96,7 @@ and each bad high equals the prior session's close exactly: a stale vendor
 print, not a split. Left as stored, since no factor explains them, but the
 backtest reads them when it orders that day's exits.
 
-### Run the vendor audit on a schedule (BUILT 2026-12-09, ADR 216)
-
-The 2026-12-08 audit compared every stored daily close with Yahoo's full
-series in 7 minutes of fetching and 40 seconds of comparison, read-only.
-**Correction (2026-12-09): the comparison did not find AVB or MSGS.**
-Yahoo keeps one AVB row and no MSGS history before 2026-07-17. The second
-step found both: one-day moves in the rows Yahoo does not serve, checked
-against recorded split ratios. `cscan vendor-audit` runs both steps on the
-first Sunday of each month (ADR 216, OPERATIONS). On the workstation's copy
-from before the repair it flagged SITM, MSGS and AVB and nothing else in
-those six tickers. The first full run on `wivie` (2026-12-09, 7m31s, after
-the repair) found 0 findings across 1,462 tickers, with EMBJ, LBRDA and
-AVB's 08-14 row under Yahoo's side. The timer's first run is
-2027-01-03 03:00 PT.
-
-### ~~Check the 2026-12-05 weekly against ADR 211~~ PASSED 2026-12-06
-
-Finalize wrote `cofire_count` on 6,080,143 rows and restamped 0 events. The
-deciding sync, Sunday 2026-12-06 13:15 PT, took 13m53s, and every one of
-research's 33,041 `event_cofire` rows matched serving. The nine extra
-serving rows it found led to ADR 215. The sync after the 2026-12-12 weekly
-took 5m11s (2026-12-13 13:32 PT), and every sync since has taken 3m59s to
-4m03s. Original entry:
-
-The first weekly since `event_cofire` shipped. In the weekly journal
-(`journalctl -u capitalscan-weekly --since 2026-12-05`) read
-`weekly: finalize — cofire_count written on N rows`, then the next
-nightly's `sync` row in `runs`. Pass: the sync takes minutes (3.5 to 12
-is normal) whatever N is, because a moved count no longer restamps an
-event.
-### ~~Poller predictions adopted unlinked stay unlinked~~ DECIDED 2026-12-02 (ADR 213)
-
-489 live-generation predictions the Pi wrote are permanently unlinked:
-research's own `predict` row claimed each one's event first, and ADR 195
-forbids moving it. Cause: a bar revised after the 13:15 fetch means research
-writes the slot's event on a later run (DRI, ENIC and XPO on 2026-11-24 were
-the night's three `no_slot` rows), and adoption resolved a row once and never
-again. **Fixed going forward** (2026-11-28): `nightly` runs
-`sync.relink_adopted_predictions` after the pull and before `predict`, over
-`ServingParams.relink_lookback_days` (14). It also takes a dangling link and
-skips resolved and ADR 210 rows. `scripts/backfill_prediction_event_ids.py`
-shares its SQL for older rows. Its dry run that day: 571 examined, 0
-linkable, 489 `collision`, 81 `no_slot`, 1 `ambiguous`. **Still open**: the
-489 keep research's end-of-day score in the forward log, not the one the
-reader saw. Recovering the live number would mean rewriting a recorded
-prediction, which needs its own ADR.
-
-**ADR 213, 2026-12-02 (owner).** No rewrite: `forward_log_slot_links`
-records each collided live row, the event its slot names and the later
-prediction on it; `outcomes` resolves the live row through the link, and
-the readers that measure the model skip the later row (`NOT_SUPERSEDED`).
-The nightly relink writes links from then on; the existing rows were linked
-by one `relink_adopted_predictions(engine, since=None)` after the migration.
-
-### ~~A ticker rebuild leaves the corrupt slots it did not reproduce~~ FIXED 2026-11-28
-
-`cscan add-ticker EMBJ,SNDK` (2026-11-22) rebuilt both histories after the
-split repair, and `events` upserts on its slot key, so 30 slots only the
-corrupt history produced kept their rows: 26 EMBJ, all `in_trade`, 24
-labelled by 11-28, and 4 SNDK. SNDK 2026-11-18 read `atr_14` 158.9 on a $97
-close. **Deleted on research and serving on 2026-11-28 (owner)**, 02:42 PT,
-during the weekly's backtest and ten hours before its refit. Serving matched
-on the slot key, its ids differing (ADR 163). 250 `path` rows cascaded.
-Saved first to `~/backups/stale-rebuild-2026-11-28/` on `wivie` and the Pi.
-Every prediction referencing one was already excluded (ADR 210).
-
-**Fix.** `add-ticker` now ends with `db_io.drop_unreproduced_events`: the
-rebuilt tickers' live-generation rows whose `run_id` belongs to a run that
-started before the rebuild, since `run_events` stamps `run_id` on every slot
-it writes. A row a signal report, order intent, live quote or unexcluded
-prediction references stays. Checked against research in a rolled-back
-transaction with the 30 restored: it deleted those 30 and nothing else.
-Test: `test_drop_unreproduced_events.py`.
-
-### ~~Daily bars stopped for ROKU and KVUE~~ RETIRED 2026-11-28
-
-Both acquired, not renamed: no other ticker shares KVUE's CIK, ROKU has
-none, and each closed on volume far above its average (KVUE 66M on 10-30
-against 22M, ROKU 11.5M on 11-06 against 2.5M). Retired by hand on research
-and serving as the ten were on 2026-11-17: `is_active = false`,
-`delisted_on` the last real session (KVUE 10-30, ROKU 11-06). ROKU's
-2026-11-09 bar was a Yahoo placeholder, volume 0 and OHLC all 160.52, so it
-was deleted with its indicator row and the one unreferenced `next_open`
-event that entered on it. Saved to `~/backups/retire-2026-11-28-*` on both.
-LEG and QRVO carry the same placeholder on their last day (BACKLOG
-2026-11-17), left as they are.
-
-### ~~A split's rewritten daily history kept its old indicators and events~~ FIXED 2026-12-02
-
-The nightly backtest harness failed `no_lookahead` on 2026-11-30 and 12-01.
-The violation was SOXX alone (jc 0.365, j5 0.613; EA, WBD and ROKU passed):
-its daily bars were re-fetched for the 3-for-1 of 2026-11-05 while its
-indicators before 2026-11-13 stayed on the pre-split scale, so close sat
-below the lower band on nearly every bar and 23,574 events fired. A sweep of
-every ticker's bb_mid/close found the same on APH and MNST (1.98), RUSHA and
-RUSHB (1.548) and CTVA (6.62). `refetch_history_for_new_splits` and
-`reconcile_daily_splits` rewrite every bar back to the first; the nightly
-recomputes five days. `run_bars_daily` now reports `history_rewritten`, and
-the nightly runs `_rebuild_history` for those tickers, the same steps
-`add-ticker` runs after its fetch, with indicators from the first stored
-bar. The six were rebuilt by hand with `cscan add-ticker` on 2026-12-02
-(APH, MNST, RUSHA, RUSHB, CTVA: 10,224 events where ~99,800 stood).
-**Open for the owner:** the predictions scored on those events before the
-rebuild (199 across the six) are an ADR 210 exclusion call. Test:
-`test_history_rebuild.py`.
-
-**Same day, the hourly repair's agreement check.** HON's 14:30 bar of
-2025-02-06 printed a 222.35 high beside ~210; the day-high ratio alone
-matched 1/0.9535 and the repair divided the day 3.6% too far (found by
-comparing each repaired day's factor with its neighbours against the
-2026-11-29 backup: 1 lone day of 3,203, none near 1.0). The high and the low
-must now name the same factor, and the written result must agree with daily
-on both. The day was restored by hand to 1.0117 (run_id
-`hourly_split_repair_manual_20261202_hon`). A dry run of the stricter rule
-writes 0 rows and leaves 136 days with a stray print as stored.
-
-### ~~Hourly bars stay unadjusted for a split recorded after them~~ FIXED 2026-11-28
-
-`run_bars_hourly` adjusts at fetch time against the splits `corporate_actions`
-holds then, and nothing revisited stored bars. SOXX's 3-for-1 of 2026-11-05
-left 497 days of its hourly history at 3.000x its daily bars (not SOXL:
-the ratio was exact on every day). 15 tickers carried the gap, CTVA at
-6.665x over 540 days. `nightly` now runs `ingest.run_hourly_split_repair`
-after `actions`, which scores each stored day against its daily bar with the
-fetch path's own detection and writes a day only when the result agrees
-within the detection margin. A dry run against research on 2026-11-28
-re-adjusted 20,490 bars across 30 tickers, every written day 0.989x to
-1.018x. Not run by hand: the weekly backtest was reading hourly bars, so the
-first nightly after it, 2026-11-29 13:15 PT, does it. Touch_30m and touch_5m
-events priced on the old bars correct at the next weekly.
-
-**The first nightly run failed and the second fix followed, 2026-11-29.**
-The upsert left out `bars.source`, and Postgres checks NOT NULL before `ON
-CONFLICT` resolves the row (PR #187). Run by hand at 17:16 PT once the
-nightly exited: 20,490 bars, 30 tickers, a rerun wrote 0. The line here
-said the spin-off tickers "already agree with daily". They did not: a
-gap check run apart from the repair found SPGI, CMCSA, HON and LEN 3% to
-7% high on 1,034 days, because a ratio near 1.0 never clears the fetch
-path's 0.10 margin, which also let an unadjusted 1.057 day pass the
-agreement check. DD, HON and PANW carried 50 more days the vendor had
-adjusted for one split of two, or the fetch had divided twice. The repair
-now snaps each day to the one known factor within
-`repair_match_tolerance` (0.005, measured: full-day noise p99 0.0018),
-drawn from every subset product of the pending ratios and each one's
-reciprocal. A dry run re-adjusted 10,856 bars across CMCSA, DD, HON, J,
-LEN, PANW, SCCO and SPGI and left 26 days matching no factor, single
-bad hourly bars such as CRWD's 1.037 of 2026-06-04. Residual risk: a
-noisy clean day on a ticker with a ratio near 1.01 (SCCO's quarterly
-stock dividends) could snap to it, an error under 1%. Test:
-`test_hourly_split_repair.py`.
-
-### ~~Two weekly refits never reached the Pi~~ FIXED 2026-11-04
-
-`artifact.fetch` skipped the download when the Pi's file carried the
-published `git_sha`, and `model_version` named only the config and the
-commit. The 2026-10-10 and 2026-10-24 refits ran at the same commit as the
-week before, so the Pi scored the following weeks on the old weights under
-the new name: 716 and 570 live predictions (OPERATIONS.md). `fetch` now
-compares bytes, and each refit's version ends in its fit time. Test:
-`test_refit_identity.py`.
-
-Found while closing "check the first scheduled runs on the ADR 204 model",
-deleted the same day: on 2026-09-29 both nightlies ran every step `ok`,
-`predict` scored under `adr175-f183b0f5-8528fa5` with 0 dropped, `actions`
-took 3m35s and 2m54s and `shares` 18 s and 17 s, and the Pi wrote 260
-predictions that week under the new model.
-
-### ~~A symbol change splits or doubles a company's history~~ DONE 2026-11-04 (ADR 207)
-
-The owner chose one symbol per company. `cscan add-ticker SKYD` built SKYD
-from 2005-12-05, and EQR and PSKY were retired on all three stores, keeping
-the 22 and 30 events predictions reference (OPERATIONS.md). **Still open:**
-the seed refresh adds a renamed symbol as a second company with five days of
-bars. It should flag a new symbol whose CIK matches a ticker whose bars
-stopped, so the next rename is handled the same way and not found by chance.
-
-Original entry:
-
-No ADR covers a symbol change, and the store handled two of them two
-different wrong ways:
-
-- **EQR became VMRK** (Equity Residential, now Vivmark Residential) on
-  2026-08-17. VMRK holds the full history Yahoo serves under the new
-  symbol, identical to EQR's to the bar (2015-06-01 closes 75.02 on both).
-  Both rows are `is_active`, so the live generation counts the company
-  twice: 9,036 events each through 2026-08-17, 95 `in_trade` and 619
-  `in_watch` on `touch` alone. EQR was still evaluated for 2026Q3, on its
-  last bar from 2026-08-17, and is on the watch list.
-- **PSKY became SKYD** (Paramount Skydance) in October. PSKY holds
-  2005-12-05 to 2026-10-16. SKYD holds 23 bars and no indicators, which
-  need 280 sessions, so the company has fired nothing since 2026-10-16.
-  Yahoo serves SKYD from 2005-12-05, so a plain backfill would double it
-  the way VMRK doubles EQR.
-
-**How a new symbol gets its bars.** The seed refresh adds the row, and the
-nightly fetches a 5-day window for every ticker (`cli.py`, `start = end -
-timedelta(days=5)`). Nothing fetches the history of a ticker that has none;
-`cscan add-ticker` does, by hand. Options in DECISIONS.md Open items. After
-the decision, the refresh should flag a new symbol that shares a CIK with
-one whose bars stopped (share classes share a CIK too, with current bars on
-both).
-
-### ~~Notes and debentures were ingested as companies~~ DELETED 2026-11-04 (owner)
-
-Deleted from research, serving and the workstation copy, every row saved
-first. CCZ's one signal report and one order intent stay as poller records
-(OPERATIONS.md). Original entry:
-
-`nasdaq._NOT_COMMON` excluded preferreds, warrants and units by name, and
-named nothing about notes. 21 exchange-traded notes, debentures and
-exchangeables of large issuers reached `tickers` through
-`run_exchange_expansion`: SOJC, SOJD and SOJE (Southern), DUKB (Duke), TBB
-(AT&T), CCZ (Comcast ZONES), CMSA, CMSC and CMSD (CMS), PRS, PFH and PRH
-(Prudential), KKRS, BNH, BNJ, BEPJ, BIPH, BIPJ (Brookfield and KKR), SREA
-(Sempra), AQNB (Algonquin) and CGABL (Carlyle). `crit_mcap` resolves by
-CIK, so each carries its issuer's share count times a ~$25 note price: CCZ
-read $137.1B and TBB $129.0B on 2026-09-30. None was ever `in_trade`;
-8,110 events reached `in_watch`, and CCZ is on the 2026Q3 watch list.
-**The filter is fixed** (2026-11-04, `test_nasdaq_fetch.py`): it now drops
-`notes`, `debentures` and `zones` as whole words, which removes 24 rows
-from the cached 2026-11-04 listings and no common stock. **The 21 rows
-already in `tickers` remain**, with 145,296 events across all generations
-and no predictions. Deleting them is the owner's call (DECISIONS.md Open
-items). `run_exchange_expansion` has no caller, so nothing re-adds them.
-
-### ~~Three companies held three months of history~~ REPAIRED 2026-11-04
-
-HUBB, FISV and Q are in the committed seed (`data/universe_union.csv`,
-2026-08-01), and each held daily bars only from 2026-08-12: 58, 51 and 59.
-Yahoo serves 8,013 for HUBB and FISV, from 1995, and 257 for Q, from
-2025-10-27. Why the first backfill missed them is not known. `cscan
-add-ticker HUBB,FISV,Q` rebuilt them on `wivie` (OPERATIONS.md). Q stays
-without indicators until it reaches 280 sessions, about 2026-12-07.
-(Checked 2026-12-16: Q has SMA200 rows from early December and 14 events.)
-The incremental sync would have shipped their events and kept serving's
-three months of chart, because it shipped whole histories only for
-tickers serving held no rows for. It now also ships a ticker whose first
-row on serving is later than on research (`sync._backfill_tickers`).
-The 2026-11-04 premarket sync shipped all three whole, and serving
-matches research row for row (OPERATIONS.md).
-An audit of all 1,472 active tickers against Yahoo the same day found no
-other late start except SKYD (above). Do not re-audit the 40 with fewer
-bars than Yahoo: `flat_zero_volume_bar` rejects account for them
-(OPERATIONS.md).
-
-### ~~No timer evaluates a new quarter's universe~~ DONE 2026-11-03: `monthly` runs it
-
-The owner chose `monthly` (DECISIONS.md Open items): four evaluations a
-year, and membership needs no earnings timing. `cscan monthly` evaluates
-the latest completed quarter when the live generation has no rows for it,
-then runs `events` from the quarter's last day to today, so those events
-carry the new membership. It refuses while another job runs (ADR 060), and
-the unit retries hourly, up to 60 times. The first scheduled evaluation is
-2027-01-01, for 2026Q4. Test: `test_monthly_universe.py`.
-
-Original entry: ADR 014 makes trade membership quarterly and automatic ("membership changes
-on its own with no manual review"), and DESIGN §4.12 lists the `universe`
-evaluation as quarterly. No timer ever ran it. ADR 080 planned `monthly` for
-retrain, calibrate and promote, which moved to `weekly` (ADR 184/185), so
-`monthly` is a no-op and every quarter in `universe` was evaluated by hand.
-2026Q3 ended on 2026-09-30 and was evaluated on 2026-11-03, 33 days late
-(OPERATIONS.md). The next quarter ends 2026-12-31.
-
-Two places to wire it, **owner's call** (DECISIONS.md Open items):
-
-- **A step in the nightly chain.** After `indicators`, evaluate the latest
-  completed quarter when the live generation has no rows for it. The first
-  premarket after a quarter ends runs it on freshly fetched bars, and the
-  same chain's `events` step stamps the new membership. A failed night
-  retries the next night.
-- **`monthly` on the 1st.** Matches the original slot. It runs at 03:00,
-  before the premarket re-fetches the quarter's last bar, and a failure
-  waits a month.
-
-Either way the step must not run while a backtest runs (ADR 060). Until it
-is wired, run it by hand after each quarter end (CLAUDE.md, Scheduling).
-
-### ~~Some debounce slots hold two `touch` events~~ FIXED 2026-11-17 (PR #163)
-
-**Cause.** `signal_type` is in the `events` upsert key, so when a slot's
-inputs change between runs the next run writes the new type as a new row
-and the old one stays. Two ways the inputs change, both found on the live
-generation:
-
-- **A bar revised the morning after.** Ids settle the HWM question below:
-  `bb_lower_touch` holds id 187,191,373, among the ids the 10-09 runs
-  minted, so the 10-09 05:46 `events` run wrote it right after that
-  morning's fetch revised the 10-08 close. The "inserted 2026-11-03" reading
-  came from min and max ids by `run_id`, which a rerun moves onto old rows.
-- **A history re-adjusted.** CTVA's whole series was rescaled on 2026-10-08
-  (its 2022-08-15 close now reads 9.24), which reclassified old dates. CTVA
-  held 411 of the duplicate slots, back to its first bar in 2019-06, which
-  is why the duplicates started in 2019.
-
-**Fix.** `run_events` and `run_backtest` call
-`db_io.drop_superseded_slot_events` after each write. It deletes any other
-type in a slot the write filled, keyed on `(config_hash, ticker,
-signal_date, side, entry_kind)`, and keeps a row a prediction, signal
-report, order intent or live quote references.
-
-**Cleanup, 2026-11-17.** Research held 1,782 duplicate slots. In each, the
-row from the newest run stayed. 1,743 older rows were deleted (423
-`next_open`, 474 `touch`, 423 each `touch_30m` and `touch_5m`), saved to
-`~/backups/retire-2026-11-17/stale-slot-events.csv.gz` on `wivie`. 39 stay
-because the forward log references them, HWM's `bull_close_below_lower`
-among them. No slot had a tie. The workstation got the same keys (1,715
-rows, its fork being older). Serving got them after the catch-up sync:
-878 rows, the other keys having no row there, saved to
-`~/backups/retire-2026-11-17/stale-slot-events-serving.csv.gz` on the Pi.
-
-Original entry:
-
-DESIGN §4.7 allows one event per ticker, per band, per day
-(`core.signals.debounce_key`). On the live generation, 168 slots in 2026
-hold two `touch` rows with different `signal_type`, 35 to 60 a year in
-2019-2025, and none before. Example: HWM on 2026-10-08 holds
-`bull_close_below_lower`, written by that day's nightly, and
-`bb_lower_touch`, written when `cscan events --lookback 35` re-ran the
-window on 2026-11-03. Neither writer deletes, so a row the detector stops
-producing stays. Cause not traced. Candidates: a bar revised after the
-13:15 fetch, or the backtest keeping a slot `run_events` no longer fills.
-Check what the site shows for one of these slots before deciding on a sweep.
-
-**Traced further 2026-11-04, on HWM 2026-10-08.** The stored bar closes at
-222.56, two cents above that day's own lower band (222.54), so the
-close-confirmed flag reads false and the detector now gives
-`bb_lower_touch`. The `bull_close_below_lower` row was written by the
-10-08 13:33 nightly and by no run after it: every upsert sets `run_id`,
-and that row's never moved. The `bb_lower_touch` row's id falls inside
-the 2026-11-03 rerun's range, so that rerun inserted it, though nine
-`events` runs covered 10-08 between 10-08 and 10-14, a full-history pass
-among them. Why none of them wrote it is the open question. Also, "neither
-writer deletes" is incomplete: ADR 150's sweep deletes a session's
-unreconciled poller rows (`cli.py`), and `db_io` deletes the events on
-dates whose bars are purged.
-
-### ~~Ten tickers stopped trading and stayed active~~ RETIRED 2026-11-17 (found 2026-11-08)
-
-EA, LBRDK, LBRDA, AVB, LEG, CRNX, APGE, QRVO, WBD and ACA stopped trading
-between 2026-08-04 and 10-22, and Yahoo agreed on each. None is in the S&P
-500 scrape, none shares a CIK with another ticker, so none is a rename (ADR
-207's case). **Nothing in the code retires a ticker**: `run_tickers_refresh`
-upserts `is_active = true` for current constituents and never sets it false,
-so a company acquired after the 08-01 seed stayed active. Each nightly still
-fetched all ten, AVB logged 2,590 `close_outside_range` rejects after
-08-24, the poller skipped EA and WBD every session as stale, and with
-`delisted_on` empty the ingest guard against a reused symbol (the FB and
-PCLN case) did not cover them.
-
-**Retired by hand on all three stores (owner, 2026-11-17).** `is_active =
-false`, `delisted_on = last_bar` = the last daily bar on research. History
-stays, unlike ADR 207's renames, because a delisting is the survivorship
-case ADR 035 keeps. Also deleted, saved first to
-`~/backups/retire-2026-11-17/` on `wivie` and the Pi: 8 stale daily bars
-that only serving held (EA's four after 08-04 all read 209.70, LBRDA and
-LBRDK repeat 08-19's close on 08-20 and 08-21) and the 8 indicator rows
-computed from them, on research and serving. The nightly reads `WHERE
-is_active` (`cli.py:68`), so it no longer fetches them.
-
-**~~Still open: a flag, not a rule.~~ BUILT 2026-11-18.** An active ticker
-with no daily bar in more than 10 sessions (`StaleTickerParams.
-stale_after_sessions`, counted on `trading_days`) is reported by the
-nightly, with a CIK check for a new symbol first (ADR 207): a stale ticker
-whose CIK an active ticker with current bars shares is listed first as a
-possible symbol change. The step runs after both bar passes and before
-`indicators`, prints `stale_tickers:` lines in the nightly log, and writes
-one `runs` row (`job = 'stale_tickers'`, `notes` = the count and the first
-ten). Logic in `core/stale_tickers.py`, query in `jobs/stale_tickers.py`. It
-writes nothing else and a failure never fails the nightly. Retirement stays
-manual: a long trading halt looks the same, and a retired ticker is never
-fetched again. What to do when it fires: `OPERATIONS.md`, "When the nightly
-reports a stale ticker".
-
-### ~~Backups were never built~~ BUILT 2026-11-04 (ADR 206)
-
-`cscan backup`, daily at 16:30 PT on `wivie`, to `~/backups/capitalscan` on the
-Pi through a key whose forced command reaches that folder only. The owner
-chose the Pi after asking whether the three live copies suffice: they cover
-losing one machine, and none is a snapshot. Original entry:
-
-ADR 083 plans a nightly dump and a monthly copy to a GitHub Release. No
-job backs up either database. On `wivie` the only dump is a hand copy of
-serving's `predictions` and `outcomes` from 2026-09-20. The plan no longer
-fits: the research database is 30 GB, and a Release on this public repo
-would publish it. What no rerun rebuilds is small: the forward log and
-poller records (under 200 MB) and hourly bars older than Yahoo's 730-day
-window (262,359 rows, growing daily). Options in DECISIONS.md Open items.
-
-### Where Session 30 left off (2026-09-22/23) — read this first
-
-Four things shipped, three of them measured rather than reasoned. All three
-machines are at `d46ec80`.
-
-**1. `cscan events` is 8.6x faster serial, 16.6x with `--workers`**
-(2026-09-22, PR #82). Per-bar pandas overhead: membership re-resolved per
-bar, close-confirmed flags assigned through pandas' missing-key insert path
-(17.0 s of a 48.6 s profile), and the prior indicator row found by scanning
-every date. Byte-identical output on both paths. Nightly's `events` step
-went 3.5 -> 2.0 min in the wild. Full entry in *Closed*; timings in
-`TIMINGS.md`.
-
-**2. Regime-aware calibration is refuted** (ADR 199, PR #83). Item 3c's
-proposal -- fit the reliability table separately above and below the
-200-day line -- is **worse in both time directions** (mean |bias| 0.0150 ->
-0.0185 and 0.0157 -> 0.0237), winning 10 of 36 field x cell x direction.
-The cause is sample, not regime: the thin side carries `n_eff` 1,090
-against the pooled 18,353. **Nothing on the 3c list is now untested**, and
-the transition remains unexplained with no proposal on the table.
-
-**3. The forward log was stalled and is not any more** (ADR 200, PR #86).
-`cscan outcomes` had resolved **0 predictions on four consecutive nights**
-with every nightly step reporting `ok`. `peak_labels` wrote labels for
-`in_trade` rows; `path_backfill`, which produces the data it reads, prices
-`(in_trade OR in_watch)`. One predicate of difference, and 2,767
-predictions sat on events with a complete path, an entry price and no
-label. Widening it resolved **1,350 on the first run** -- the log went
-8,293 -> 9,643, +16% in one command.
-
-**4. The bull close is badged like the bear one** (PR #85). Display only;
-both types stay enabled and unchanged in the backend. `DESIGN.md` §11.2.
-
-**What this session is a lesson about, and it happened twice.** Both real
-defects were **two places that had to agree, with nothing connecting
-them**: the reversal type list (excluded in two components, both naming the
-bear side alone) and the label population (`in_trade` against
-`(in_trade OR in_watch)`). Neither raised an error, because a job asked for
-a narrower population and delivering it exactly is not failing. Both are
-now tied together by a shared constant plus a test that names which side
-moved -- `web/lib/format.ts::REVERSAL_TYPES` and
-`test_label_scope_matches_path.py`.
-
-**Continued 2026-09-24.** ADR 198's code removal landed (three days after
-the ADR); the stale `cscan indicators` warning in CLAUDE.md was corrected
-after surviving twenty days as a recorded-but-unfixed defect; **item 3b was
-retired** as obsolete; and scoping it surfaced that **ADR 176's ranking
-gate was never wired to a surface** -- see that item below.
-
-**Open, small, and deliberate:**
-
-- **22,967 unresolved predictions are `cosmetic = true` and will never
-  resolve. That is correct.** They sit on events in neither universe
-  (ADR 178), which are excluded from `path` on purpose -- 3,609,960 of them
-  took `path_capture` from 97 s to over an hour on 2026-09-08. Verified
-  2026-09-23: every row in that residual carries the flag. **Do not
-  re-raise this as a forward-log gap.**
-- **Nightly grows by ~5 minutes.** `peak_labels` goes 3.0 -> ~8 min at the
-  widened scope (8m22s measured on the backfill run, which also swept
-  history in one pass). Measured total is **49.9-51.0 min** across the last
-  six 16-step nights, so expect ~55. Confirm against the 13:15 run before
-  quoting it; one measurement is one regime. The dominant costs are
-  elsewhere: `actions` 13.7 min and `shares` 10.1 min are half the run.
-- **~~Item 7's completion date needs re-deriving~~ -- moot 2026-09-27:**
-  item 7 is superseded by ADR 193's weekly rolling calibration (see item 7).
-  Original text: **Item 7's completion date needs re-deriving from measured nightlies**,
-  not from the prediction count. See that item for why the old estimate was
-  wrong.
-
-### Deferred from the slot-keyed adoption review (2026-09-20)
-
-Six minors the branch's reviews found and deliberately did not fix. None
-blocks adoption; each says what would make it matter.
-
-1. **~~Nightly's unlinked counts cover the whole floor-scoped frame~~ --
-   FIXED 2026-09-25.** `_pull_predictions` drops ids research already holds
-   before the remap, so every count describes this pull's new rows. Writes
-   are unchanged (`insert_new` skipped those ids anyway). The night before,
-   nightly logged 115 unmapped across the whole 540-row selection while
-   inserting 125. Original text: **Nightly's unlinked counts cover the whole floor-scoped frame**, not the
-   rows written that night, so the 100 legacy adopted rows report
-   `collision` or `no_slot` on every nightly forever. Scope the counts to
-   rows actually inserted, or date-bound the selection, before anyone learns
-   to ignore the line.
-2. **~~`slot_side` raises on an unknown `signal_type`~~ -- FIXED 2026-09-27.** Worse than written: since #1 a never-inserted row returns every night, so one bad row would have blocked all adoption forever. `_apply_slot_remap` now leaves such a row unresolved, counted as `no_slot`, with a warning naming the type; an event with an unknown type cannot own a slot. `slot_side` itself still raises, and no side is ever guessed. Original: **`slot_side` raises on an unknown `signal_type`.** With no date bound on
-   selection, one bad serving row would fail adoption every night, hidden by
-   nightly's broad `except`. Low risk while `core/cells.py` covers every
-   `SignalType`; it bites the day a member is added without a side.
-3. **~~The test fakes restate the adoption SELECT's columns~~ -- FIXED 2026-09-27.** `sync.SLOT_REMAP_INPUT_COLUMNS` and `SLOT_EVENT_COLUMNS` name them once; the guard, the event SELECT and both test files' fakes build from them. Original: **The test fakes restate the adoption SELECT's columns** in
-   `test_pull_predictions.py` and `test_slot_remap.py`, so a column added to
-   the real query drifts silently. Derive both from one constant.
-4. **~~`_apply_slot_remap`'s input guard omits `event_id`~~ -- FIXED 2026-09-27** (the guard enforces `SLOT_REMAP_INPUT_COLUMNS`, which includes it). Original: **`_apply_slot_remap`'s input guard omits `event_id`**, so a frame missing
-   it raises `KeyError` rather than the guard's `ValueError`. Unreachable
-   through `SELECT *`.
-5. **~~The backfill takes no table lock~~ -- MOOT, measured 2026-09-27.** A dry run against `wivie` found 125 unresolved adopted rows and **0** it could link (81 `no_slot`, 44 `collision`); the script has nothing left to write, so there is no write to race. Sampled `no_slot` rows (ADI, L on 2026-09-25) have no event on either store: an intraday touch the end-of-day pass did not confirm, swept by ADR 150. Original: **The backfill takes no table lock.** A concurrent nightly can race it
-   into a unique-index violation; the loser rolls back cleanly and a rerun
-   converges. Documented as a run window instead: after a finished nightly,
-   before the Pi's 06:45 session.
-6. **~~The backfill replays the slot lookup once per unresolved row~~ -- MOOT** for the same reason as #5: 125 rows, one-off, nothing to link. Original: **The backfill replays the slot lookup once per unresolved row** to split
-   `no_slot` from `ambiguous`. Fine for ~100 rows once; not for a hot path.
-
-### Where Session 26 left off — read this first
+### Model research open since Session 26 (2026-09-05)
 
 **2026-09-05. The target was the problem, not the features.** The median
 5-day return is unpredictable (SNR 0.100, ceiling +0.281%). `p_touch` --
@@ -1059,431 +410,7 @@ Items 1 and 2 closed 2026-09-17: the arm comparisons each ran on a single label 
    than from the prediction count** -- that substitution is what produced a
    date nothing supported.
 
-### Command audit, 2026-09-24 — every CLI command checked for a caller
-
-Prompted by `cscan breadth` turning out to be scheduled nowhere. All 49
-commands were checked against the three chains, `scripts/`, and the docs.
-
-**One dead command, now removed.** `cscan logs logs-tail` was the last
-survivor of the 23 `NotImplementedError` stubs in `Session 0: Scaffold`
-(2026-07-31); the other 22 were implemented over the following two months.
-Its only live effect was advertising a capability in `--help` that raised
-on any invocation.
-
-**It did have an origin, and the origin is why it is safe to delete**
-(owner, 2026-09-24): the Session 0 planning asked for *logging everywhere*,
-and this command was that requirement's CLI shape. The requirement was then
-met properly and somewhere better -- **`runs` holds every job's history in
-the database**, queried directly and read by `cscan system-status`, and
-`journalctl -u capitalscan-*` holds the process output with following and
-time filtering a wrapper would not have had. So the stub is superseded
-rather than abandoned: the thing it stood for exists, and nothing was lost
-by removing the placeholder. **Deleting an unimplemented stub needs this
-check** -- an empty command can be a forgotten requirement rather than dead
-code, and the two look identical in the source.
-
-**`cscan positions open/close/list` works and has never been used --
-DECIDED 2026-09-25: keep it, and it now has a doc line.** Zero rows in
-`positions`; the sibling `order_intents` seam is alive at 1,926 rows.
-
-**What it is for, from ADR 073, which is the argument for keeping it:** the
-trade log is *"a second forward record measuring **user decisions** rather
-than model predictions, and comparing the two is directly informative about
-whether the system helps."* `outcomes` measures the model against what
-happened; this would measure **you** against what happened, and the
-comparison answers a question neither record answers alone -- when you
-overrode the model, were you right? ADR 074 already reserves
-`compare_positions` as the tool that joins them.
-
-**Why retiring was rejected on cost, not merit.** `v_positions` reads the
-table (`db/schema.sql:1228`), and `test_v_positions_config.py` uses that
-view to enforce an **unrelated** invariant -- that `serving_config` matches
-live `ExitParams` (ADR 115). Retiring therefore means a migration dropping
-a table and a view, amending ADR 048 and ADR 073, and **rehoming a live
-test guard that has nothing to do with trade logging**. That is a lot of
-moving parts to remove something that costs nothing dormant. Zero rows is a
-usage cost -- it needs a trade logged by hand -- not a design fault.
-
-**Five commands are outside every chain and script by design** and stay
-that way: `scan`, `preflight`, `backfill`, `validate`,
-`verify-indicators`. All are documented research or ops tools.
-
-**No other command writes something nothing reads** -- the `breadth` class
-of defect. Every remaining command feeds a chain, backs a surface, or
-prints for a human.
-
-**A false positive worth recording, because the method produced it.** The
-first pass reported a command registered as `syn` rather than `sync`. That
-was the audit script's own bug -- `"sync".rstrip("_cmd")` strips the
-trailing `c`, because `rstrip` takes a character *set*. `cscan sync` is
-correct and all 52 doc references are right. **Verify a tooling finding
-against the tool itself before believing it**, which is the same lesson as
-`verify-with-a-different-instrument`.
-
-### ~~ADR 176's ranking gate was built and never wired to anything~~ -- ANSWERED 2026-09-25: dormant by decision
-
-**Closed 2026-11-18.** The gate stays unwired because the forward log refutes
-its ranking claim (ADR 176 amendment, below). `core/breadth.py`'s module
-docstring now says so first, so the next reader of that file does not take
-the gate for pending work. The breadth series keeps running nightly as a
-model input (ADR 204). Do not wire the gate without a new measurement.
-
-**Found 2026-09-24 while scoping item 3b, and the staleness is the symptom
-rather than the defect.**
-
-`cscan breadth` fills `market_days.breadth_ma_above` and
-`breadth_chg_60d`. Measured on `wivie`:
-
-| | |
-|---|---|
-| newest `breadth_ma_above` | **2026-09-01** |
-| newest `market_days` row | 2026-09-23 |
-| NULL sessions since January | **17** |
-
-**Why it stopped: nothing ran it.** `cscan breadth` had exactly one
-caller -- its own CLI command. It was in no chain: not `nightly`, not
-`weekly`, not `monthly`. It updated when someone typed it, and nobody had
-since 2026-09-01.
-
-**FIXED 2026-09-24: breadth now runs in `nightly`, after `indicators`.**
-Six seconds for the full 5,333-session history against a ~55 minute
-nightly, so the cost does not depend on the gate ever being displayed. The
-backfill run that day took the column current (latest 0.571, gate open).
-**The scheduling half is done. The wiring half is not, on purpose (see
-ANSWERED below).**
-
-**Why nobody noticed, which is the part worth keeping.** `ranking_gate_open`
-is called from exactly one place: `jobs/breadth.py`, to print a line in that
-command's own report. Checked across `handlers/`, `mcp/`, `web/lib`,
-`web/components`, `web/app` and the serving views:
-
-- no handler reads it
-- no MCP tool reads it
-- no serving view has a breadth column
-- `InferenceModal.tsx` names the 0.68 threshold **in a code comment**
-  explaining why the modal exists. It does not read live breadth; the
-  caveat text beside every number is static.
-
-So ADR 176 shipped the classification, `GATE_OPEN_LABEL` /
-`GATE_CLOSED_LABEL`, the reader-facing copy in `GATE_CLOSED_DETAIL`, a
-sweepable `breadth_rank_floor`, a migration and a test suite -- and the
-gate reaches no reader. `core/breadth.py` says the labels live there "so
-the web copy, the MCP tool description and the CLI cannot drift apart";
-two of those three consumers were never built.
-
-**A column nobody reads does not announce that it stopped updating.** That
-is the whole mechanism, and it is the third instance this week of the same
-shape: a thing that is correct in isolation, connected to nothing, failing
-silently. See also the label population (ADR 200) and the reversal type
-list.
-
-**ANSWERED 2026-09-25: the gate stays dormant, and it is not an
-oversight any more.** With `cscan breadth` scheduled (2026-09-24) and the
-forward log unstalled (ADR 200), the out-of-sample test ADR 176 asked for
-became possible for the first time -- and it **refutes the ranking claim**:
-AUC 0.6381 above the floor against 0.6108 below, on 9,656 resolved
-predictions. Wiring it would print "Ranking unreliable" on days when
-ranking is measurably fine. What really splits across 0.68 is the base rate
-(0.5587 / 0.4042) and therefore calibration. -> ADR 176 amended,
-RESULTS 2026-09-25.
-
-**Kept for the record, because the reasoning was right even though the
-conclusion moved.** The original question was:
-
-- **If yes** -- ADR 176's own evidence is strong (AUC 0.6255 below the
-  floor against 0.5154 above it, and the low band *inverts* there, so a low
-  `p_touch` above the floor is not evidence against a name) -- then wiring
-  it and scheduling the job land together, in one change. The staleness
-  fixes itself as a side effect.
-- **If no**, then ADR 176 is superseded in practice and should say so, and
-  `cscan breadth` becomes a research command with no schedule, which is
-  what it already is. Write that down rather than leaving a gate that looks
-  live in the code and is not.
-
-**Not urgent, and nothing is currently wrong for a reader**: no stale
-number is displayed, because no number is displayed. The exposure is that
-the next person to read `core/breadth.py` will reasonably assume the gate
-is live.
-
-### ~~`exit_reason = 'timeout'` covers two different facts~~ -- FIXED 2026-09-25
-
-`ExitReason.UNFINISHED` (`'unfinished'`) is what `core.exits.resolve_exit`
-now returns when the loop falls through on a window shorter than
-`max_hold_days`. Fill and return are unchanged. DESIGN §5.5 carries the
-rule. Measured on the live generation that day: 7,569 of 2,263,549
-timeouts held fewer than five bars.
-**Stored rows change when a backtest next rewrites them**: `nightly`
-relabels recent events as their windows complete, and the next `weekly`
-relabels the historical ones. No migration, because the value is computed
-by `core/` and a SQL backfill would be a second exit implementation
-(invariant 2). Original entry kept:
-
-
-**Found 2026-09-08 from a user question about SPG.** A trade closed because
-the forward data ran out is labelled `timeout`, identically to one that
-held its full `max_hold_days = 5`. SPG shows five consecutive signals all
-exiting on 2026-09-04 -- the last bar -- with holding days 1, 2, 3, 4 and 5.
-Only the last is a real timeout.
-
-**Measured: 1,455 of 788,718 timeouts have `holding_days < 5`, or 0.18%.**
-Small, and worth stating plainly because an earlier note in this session
-implied it contaminated `net_ret` broadly. It does not.
-
-But those 1,455 rows carry a return computed over an arbitrarily truncated
-window, and they are counted as completed trades in every statistic that
-groups by `exit_reason`. A signal from yesterday sits in the same bucket as
-one that genuinely ran five sessions.
-
-**The fix is a distinct reason**, `unfinished` or similar, set when the exit
-bar is the last available rather than the horizon. It changes no return,
-only what the row claims about itself. Cheap, and it makes the count of
-"real" timeouts honest.
-
-**Related, already fixed:** the UI said `N/A: awaiting entry` for a
-`next_open` event whose following session has not happened. That read as
-"not computed yet" when it means the opposite -- the backtest looked and
-correctly wrote nothing. Now `N/A: awaiting next open`.
-
-### ~~`sync --incremental` cannot see backwards~~ -- FIXED 2026-09-25, ADR 201
-
-**Built as a trigger-stamped `events.modified_at`** (migration
-`e6b3d9a1f472`). The incremental sync now also ships any older event
-changed since the previous `ok` sync, whichever job changed it. The
-measurement that made it urgent: August signals carried 6,327
-`peak_ret_10d` labels on research and 4,025 on serving, because
-`peak_labels` writes past the seven-day overlap. **One full `cscan sync`
-after deploying heals the rows rewritten before the trigger existed.**
-The rule below no longer binds after that. Original entry kept:
-
-
-**Found 2026-09-08 the hard way.** `_incremental_bounds` computes
-`events_from` as `max(signal_date)` **on the serving database**. Serving
-already held 2026-09-08, so an incremental sync shipped only events on or
-after that date and skipped every earlier row the cosmetic backtest had
-rewritten -- and would have skipped them on every future run too.
-
-The symptom was not an error. `cscan sync --incremental` reported
-"synced 118,340 rows" and exited 0, while serving sat at **699,402 events
-against research's 10,823,948** and 550 predictions pointed at events
-serving had never seen. On the page that read as an empty `Inference`
-column: 62 of 63 rows showing "no inference".
-
-**The rule: any job that rewrites events with a `signal_date` in the past
-needs a full `cscan sync` afterward.** The cosmetic backtest is one.
-`--phase finalize` is another -- it rewrote `cofire_count` on 10.8M rows,
-almost all of them historical.
-
-**Worth fixing properly rather than remembering.** Options, cheapest first:
-
-1. **Watermark on `computed_at` rather than `signal_date`.** A rewritten
-   row gets a new `computed_at`, so the watermark advances with the write
-   rather than with the event's date. Needs the column indexed.
-2. **Make `run_backtest` and `finalize` record the oldest `signal_date`
-   they touched**, and have sync read that.
-3. **Warn when the row counts diverge** by more than some factor. Cheapest
-   of all and catches every variant, including ones not thought of.
-
-Until one lands, the workaround is a full sync, which is ~14 tables from
-the 1996 cutoff.
-
-### Session 29 corrections -- read before trusting anything above
-
-Five things were stated wrongly during this session and corrected by the
-user. They are recorded because each was wrong in a way that would have
-shipped:
-
-1. **`in_watch` rows are backtested.** They always were --
-   `research/backtest.py` reads both flags from `universe` and writes both,
-   and 192,545 watch-only touch events carry entry prices. The "outside
-   universe" label was a *display* bug: `v_ticker_events` never exposed
-   `in_watch` (fixed, migration `d8c40a5b71e9`). No backtest re-run was
-   ever needed.
-
-2. **"N/A: watch universe" was also wrong.** Membership is never the reason
-   a result is missing. `entry_date` is: no entry means the window has not
-   opened, no exit means it has not closed. AAPL is in the watch universe
-   *with* a -4.27% return on 2026-08-31.
-
-3. **Live inference in the poller is NOT superseded by the button.** Both
-   ship. The poller and `nightly` populate the column; the button covers
-   arbitrary tickers and past dates.
-
-4. **"Not backtested" on TS, RPRX, QCOM, ADM, EXPE, CIEN was a false
-   alarm** -- all `in_trade`, all with entry prices, missing only an exit
-   because the five-day window opened on 09-03/09-04. `weekly` missed
-   nothing.
-
-5. **Stochastic-only signals cannot be touch-backtested, ever.** No band
-   level means no fill price. That is structural, not a gap, and no full
-   backtest changes it.
-
-**The one real data gap** is 4,407 touch events with neither flag --
-outside the universe entirely for that quarter, never backtested. That is
-the cosmetic-backtest item, and it is a scoped change to the backtest's
-candidate query rather than a re-run.
-
-**Agreed in session 29 (2026-09-08), not yet built.** In build order --
-each depends on the one above it.
-
-1. **~~Persist the fitted model and serve it from numpy~~ -- SHIPPED, verified against the code 2026-09-27.** `jobs/artifact.py` saves and publishes the `.npz` artifact and raises `StaleArtifact` on a mismatch; `core/inference.py` runs the numpy forward pass; `weekly` publishes to serving (ADR 185) and the Pi scores with `--serving`. Original text: Persist the fitted model and serve it from numpy. ADR 174 refits
-   every run so a fit cannot outlive the feature code that built it. A
-   per-ticker button cannot wait 12 minutes, so the artifact has to be
-   stored -- but keep the guarantee by stamping it with `git_sha`,
-   `config_hash` and a hash of the ordered feature list, and **refusing to
-   serve** when any disagrees with the running code. A stale artifact then
-   fails loudly instead of scoring the wrong columns.
-
-   **Export weights to `.npz` and do the forward pass in `core/` with
-   numpy, not torch.** The model is a 3-layer MLP plus six linear heads --
-   ~282k parameters, about 1.1 MB float32 -- and dropout is a no-op at
-   inference, so a prediction is nine matmuls and a softmax. That keeps the
-   2 GB ARM wheel off the Pi entirely and satisfies invariant 1, since it
-   is arithmetic with no IO. Refresh **weekly**; a config change forces a
-   refit through the hash check automatically.
-
-2. **~~Rename `p_adverse_*` in the UI~~ -- DONE in PR #66 (`4e9510d`), recorded 2026-09-26.** The labels are side-aware (`web/lib/format.ts`: a short reads "Falls 2% in 5 days" in the signal's direction and "Rises 3% in 5 days" against it), and the modal groups them under "In the signal's direction" and "Against the position". Original entry: **Rename `p_adverse_*` in the UI. "Moves 3% against" did not read
-   clearly -- user's words, 2026-09-08.** Shipped as a placeholder in
-   `MODEL_FIELD_LABELS`, not as a settled name. It is side-adjusted -- against a short is *up* -- so "falls
-   3%" would be wrong half the time and wrong in the expensive direction.
-   No better phrasing agreed yet; the current wording ships as a
-   placeholder. `MODEL_FIELD_LABELS` in `web/lib/format.ts` is the one
-   place to change it.
-
-3. **~~The inference column~~ -- SHIPPED, verified 2026-09-27.** `Screener.tsx` has the `Inference` column (`InferenceCell`, an ellipsis button with no number in the grid) opening `InferenceModal`; the `Str` column is gone. Original text: The inference column. Drop `STR`; tighten the Signal-to-bands gap;
-   add an `Inference` column right of `Fired` whose cell is a small square
-   with an ellipsis -- no number in the grid, which is what stops a reader
-   eyeball-ranking a column the breadth gate says is not rankable. Clicking
-   opens a modal with the full distribution, `p_touch_*`, `p_adverse_*`,
-   the interval, `n_eff` and the gate tier. **Populated automatically on
-   nightly and live poller runs.**
-
-4. **~~Inference on the ticker/graph page~~ -- SHIPPED, verified 2026-09-27.** `PredictButton` ("Predict movement") on `Ticker.tsx` opens the same modal. Original text: Inference on the ticker/graph page, for any searched ticker and any
-   past report. Deliberate click rather than automatic. Same panel as the
-   modal.
-
-   **This SUPPLEMENTS DESIGN 7.9's live inference, it does not replace
-   it** (corrected 2026-09-08). Both ship: the poller and `nightly` run
-   inference over their own rows so the `Inference` column is already
-   populated when the page loads, and the ticker page adds on-demand
-   inference for tickers and dates neither job covered. The button is the
-   arbitrary-lookup path, not a substitute for the batch one.
-
-   **This is what makes item 1 mandatory rather than convenient.** The
-   poller runs on the Pi. Live inference there means the Pi must score a
-   model, and a 2 GB torch wheel on ARM is not the way -- the numpy forward
-   pass over exported weights is.
-
-5. **~~`v_screen` still filters `next_open`~~ -- RESOLVED 2026-09-25, B + C.** Migration `f4a9c2e71b58`: the dead prediction columns are gone and the `touch` twin's prediction is exposed under a `touch_` prefix; see DECISIONS.md Open items. Original entry: **`v_screen` still filters `next_open`.** Harmless today -- every real
-   query in `screen.ts` reads `v_screen_live` -- but it means the two views
-   serve different entry conventions after ADR 177, and the next person to
-   query `v_screen` directly will get the superseded model's rows.
-
-   **Measured 2026-09-25, and it needs the owner's call rather than a
-   patch.** On `wivie` the view holds 73,123 rows and **zero** carry a
-   prediction: its `predictions` join matches `p.entry_kind =
-   e.entry_kind`, the view selects `next_open`, and ADR 177 scores `touch`
-   only. No handler reads those columns (`handlers/screen.py` takes the
-   event and cell columns), so nothing a reader sees is wrong. The fix
-   depends on whether `grain="next_open"` survives, which is a product
-   decision: see DECISIONS.md, Open items.
-
-6. **~~`breach_depth` should be deleted~~ -- DONE in ADR 177.** Removed
-   from `DERIVED_FEATURE_COLS`, the `_breach_depth` function deleted, and
-   `TestBreachDepthIsGone` asserts both. `docs/model_spec_adr170.json`
-   records why under `features.removed`. **It was also a BUILD.md Phase 6
-   deliverable** ("breach-depth features added after the base model
-   exists"), which is now **void rather than pending**: the feature cannot
-   exist under a touch entry. Worth an ADR note so nobody re-adds a
-   look-ahead feature to satisfy a checklist.
-
-**Three loose ends left by session 27**, none blocking:
-
-- **~~`handlers.predict(ticker, as_of)` cannot name a side~~ -- FIXED
-  2026-09-25.** Optional `side` argument (handler and MCP tool), filtered
-  through the linked event, and the result now carries `side`. Verified on
-  the workstation copy: PCG on 2026-08-28 holds a long and a short; with no
-  side the handler returned the short silently, and each filter now
-  returns its own row. Original text: `predictions`
-  keys on `event_id`, because a name can fire a long and a short on one day
-  and `p_touch` is directional. The handler takes a ticker and a date, which
-  does not identify which, and returns the newest by `(as_of DESC, id DESC)`
-  -- deterministic, not correct. Either add an optional `side` argument or
-  return both. The screener is unaffected: it joins on the event.
-- **~~`clear_predictions` does not clear serving~~ -- FIXED 2026-09-25.**
-  `cscan predict --clear` now clears both stores, running every check on
-  both before deleting from either. It refuses when serving holds Pi-born
-  predictions research has not adopted (the only copy), whatever
-  `drop_outcomes` says. Checked read-only that night: all 540 Pi-born
-  live-generation predictions on serving were already on research.
-  Original text: The foreign-key half was
-  fixed 2026-09-08: it now refuses when predictions have resolved outcomes
-  and names how many, instead of raising a raw `ForeignKeyViolation` the
-  CLI swallowed. `drop_outcomes=True` is the deliberate override. **The
-  serving half is still open**: `sync` copies `predictions` keyed on `id`,
-  so clearing research and re-running produces new ids for the same event
-  and the unique index on the serving side rejects them. Either clear both
-  or teach `sync` to delete-then-copy for this table.
-
-- **~~`cscan predict` is not in `nightly`, deliberately~~ -- REVERSED by the
-  session-29 plan.** It has to be, and so does the poller: the `Inference`
-  column is specified to be populated on load, which means both jobs score
-  their own rows. What made it a workstation job was the 2 GB torch wheel
-  and a 12-minute refit -- both of which the numpy weight export (item 1)
-  removes. `nightly` will load a 1.1 MB artifact and do a forward pass, not
-  fit anything.
-
-- **~~Watch-universe rows never get a prediction~~ -- SHIPPED as ADR 183, verified 2026-09-27.** `in_watch` rows are scored with `cosmetic = true`, and the modal replaces the normal caveat with "Reference only. This name is outside the trade universe." (`web/lib/format.ts`). Original text: Watch-universe rows never get a prediction, and that is no longer
-  what is wanted.** `build_serving_frame` filters `in_trade`, so watch rows
-  carry no `p_touch`. The session-29 plan wants them scored for display:
-  they are already fully backtested -- AAPL sits in the watch universe with
-  a real -4.27% on 2026-08-31 -- and ADR 122 withholds them from
-  *statistics*, not from the page. **Scoring them is still extrapolation**:
-  the model trains on `in_trade` only, and a name below its SMA200 is a
-  different population. So the number is displayable but must be marked as
-  out-of-population, not presented as equivalent.
-
-- **~~`p_touch_2/5/10` are written but only `p_touch_3` is displayed~~ --
-  addressed by the session-29 modal.** All six fields plus the quantile
-  fan, the interval, `n_eff` and the gate tier go in the modal; the grid
-  cell is a button with no number, which is what stops a reader
-  eyeball-ranking a column the breadth gate says is not rankable.
-
-- **The signal times the market; it does not select stocks.**
-  Cross-sectional demeaning collapses SNR from 0.100 to **0.024** and the
-  ceiling from +0.281% to +0.003%, because the signal *is* the shared
-  market move. **It cannot be run market-neutral.**
-- **Relative weakness is momentum, not reversion.** A name doing much worse
-  than its sector has `net_ret` **−0.165%**; one holding up has **+0.166%**,
-  monotone across quintiles. "Everyone is down but this one is down more"
-  is a reason to avoid, not to buy.
-- **The short book loses money**: `net_ret` −0.175% over 101,153 short
-  events against +0.233% over 62,271 longs, with stops firing at the same
-  rate (0.219 vs 0.215) but targets at half (0.116 vs 0.198). A strategy
-  question, measurable independently of any model.
-  **MEASURED 2026-09-29: it loses to market drift, not to its signal.**
-  On 91,413 exited in-trade touch shorts (live generation), the S&P rose
-  0.315% on average across each hold; strip that out with a beta-1 hedge
-  and the short book earns **+0.168%** [+0.117, +0.218], day-clustered.
-  93% of shorts fire with the S&P above its 200-day. `bear_close_above_upper`
-  alone makes **+0.471%** net; `bb_upper_touch` loses 0.260%. Costs match
-  the long side. Options A-D for the owner are in DECISIONS.md Open items;
-  every one but D moves `config_hash`. RESULTS 2026-09-29.
-  **DECIDED 2026-09-30, owner: D. Shorts stay as they are and the drift is
-  documented.** The owner's question was whether a better sell time would
-  rescue them. Swept 2026-09-30 over 180 exits on the stored paths: the
-  best is break-even (−0.010%, 1 ATR stop, 1 day), every extra day held
-  costs about 0.03%, and `bear_close_above_upper` is the only short entry
-  that wins under any exit. So the exit is not the problem; the entries
-  are. **The same sweep says longs are sold too early**: 10 days with no
-  target makes +0.65% a trade against +0.22% now, and the pre-2019 choice
-  holds from 2019 on. **Measured 2026-10-01 with two real backtest arms,
-  and the reading was too strong:** longs earn 0.070% per day held under
-  the current exit and under both 10-day arms, so the larger return per
-  trade is only more days in the trade. DECISIONS.md Open items, lean:
-  leave the exit alone. RESULTS 2026-09-30,
-  `scripts/hist/exit-sweep-2026-09-30/`.
-
-### Where Session 25 left off
+### Model research open since Session 25 (2026-09-04)
 
 **2026-09-04.** The holdout was spent (ADR 172) and the directional question
 turned out to be mis-posed (ADR 173). Priorities, in the user's order:
@@ -1649,16 +576,6 @@ downside of losing it.
   market** (0.0183 → 0.0253). Clean data would sharpen `p_adverse_*`; it
   would not fix the transition. → RESULTS 2026-09-22. The lever for the
   transition is regime-aware, not more years.
-
-### Deferred by the 2026-09-04 pivot
-
-**Both entries here shipped and are deleted.** The dispersion model
-reached the site as `p_touch` (ADR 174), and the calibration caveat is
-`core.calibration.MODEL_CAVEAT`, written into every `predictions` row
-and rendered on the screener. The coverage-decay figures it carried
-(2024 0.0182, 2025 0.0311, 2026 0.0480) live on in that constant.
-
-- **~~Re-measure the ADR 170 baseline under the seeding fix~~ -- DONE 2026-09-27.** Fixed splits, seeded, six heads: 24/30 coverage (peak 9/10, terminal 5/10, trough 10/10), beats constant 28/30, +8.351%, identical across two runs. Recorded in `model_spec_adr170.json` under `remeasured_2026_09_27`.
 
 ### Operational, small
 
@@ -2480,6 +1397,1096 @@ endpoints. Check their current docs rather than any recollection here --
 broker APIs move, and the Schwab API is itself the successor to TD
 Ameritrade's.
 
+## Closed, refuted or answered — do not reopen
+
+### ~~Capture Yahoo's 5-minute bars on `wivie`~~ BUILT 2026-12-13 (ADR 218)
+
+**Built** in PR #216 and backfilled on `wivie` the same morning: 4,474,645
+bars for 1,440 tickers over 41 sessions, 2026-10-15 to 2026-12-11, in
+24m47s, 672 MB with its index (OPERATIONS, TIMINGS). The nightly's
+`bars_5m` step takes it from here. **Its first fetches, measured:**
+5m02s for 110,266 bars on 2026-12-14 and 4m55s for 110,362 on 12-15
+(13:15 PT chains), 1,434 tickers a session. The premarket chain tops up
+a handful of late bars in about 26 seconds.
+
+**Why now.** Yahoo serves 5-minute bars for the last 60 days and no
+longer, so every session not captured within 60 days is gone for good. The
+finest intraday series research holds is hourly (Yahoo keeps 730 days).
+The poller checks prices every 5 minutes, but `bars_live` keeps one
+running bar per ticker per session, overwritten each check: 27,314 rows
+over 78 sessions on the Pi, 2026-12-13. Nothing stores the checks.
+
+**Sizing** (owner, 2026-12-13), at the ~208 bytes a row `bars_live`
+measures with its index:
+
+| option | rows a day | a year | |
+|---|---|---|---|
+| keep the poller's 5-minute checks, ~336 polled tickers | 26k | ~1.4 GB | gaps when the Pi misses a check |
+| **Yahoo's 5-minute bars, nightly, every active ticker** | **112k** | **~6 GB** | **chosen** |
+| Yahoo's 1-minute bars, nightly | 562k | ~29 GB | Yahoo keeps 7 days |
+
+**Decided.**
+
+- A table of its own, `bars_5m`, not rows in `bars`. Research on `wivie`
+  reads it in place.
+- `wivie` holds the only copy. `cscan sync` never ships it, `cscan backup`
+  never copies it, and the workstation refresh dumps it without its rows
+  (`--exclude-table-data=bars_5m`, ADR 217).
+- **The single-copy risk is accepted.** A session older than 60 days
+  cannot be fetched again, so a lost `wivie` disk loses every captured
+  session before the last 60 days.
+
+**What Yahoo serves, probed 2026-12-13.**
+
+- A start 59 days back works. A start 60 days back fails: "The requested
+  range must be within the last 60 days." A backfill reaches 2026-10-15,
+  41 sessions.
+- 78 bars a regular session, 09:30 to 15:55 ET, none at 16:00. The half
+  day of 2026-11-27 held 42.
+- One HTTP request per ticker, about 0.5 s for 59 days.
+- **Prices are split-adjusted through the day of the fetch.** SOXX (3:1,
+  11-05), SNDK (8:1, 11-20) and SITM (3:1, 12-07) matched the stored daily
+  highs and lows at 1.0000 on every day before the ex-date. CBSH's 1.05 of
+  12-01 left one day 1.05 high.
+- **Volume is not adjusted.** The same days' 5-minute volume summed to
+  0.30, 0.11 and 0.30 of the stored daily volume, one over each ratio.
+- Zero-volume bars are real price moves, not filler: 17 for AAPL in 41
+  sessions, none flat.
+
+### ~~SITM's false 12-07 signal is still in the forward log~~ EXCLUDED 2026-12-08 (owner)
+
+Done on `wivie` at 19:29 PT: `cscan outcomes-exclude 1882834 --reason
+split_corrupt_bars`. Event 389590933 stays. Original entry:
+
+Prediction 1882834 (`bb_lower_touch`, `touch`, `p_touch_3` 0.885,
+in-population) was scored on 2026-12-07 on an event the unadjusted SITM
+history produced and the repaired one does not (OPERATIONS, "SITM's split
+re-fetch returned one row"). It resolves around 2026-12-14. ADR 210's
+precedent is `cscan outcomes-exclude 1882834 --reason split_corrupt_bars`
+on `wivie`; the sync carries it to serving. Its event, 389590933, stays on
+both stores with `touch_level` 368.71 and `in_trade` true, because the
+prediction references it, as EMBJ's and SNDK's did. The 25 cosmetic SITM
+outcomes resolved in the broken window match the pre-break `fwd_ret_5d`
+exactly and need nothing.
+
+### ~~MSGS holds a fake 23% fall on 2026-07-17~~ REPAIRED 2026-12-08, with AVB
+
+Repaired by hand with AVB, the same seam found by the audit of every stored
+close against Yahoo (OPERATIONS, "Every stored daily close checked against
+Yahoo"). Two corrections to the entry below: the audit row is rule
+`split_seam_hand_repaired`, and MSGS has 41 predictions, all cosmetic, of
+which the 4 dated on or after the 10-27 ex-date were excluded. Original
+entry:
+
+The 2026-11-23 split re-fetch (1.328, ex 2026-10-27) wrote 90 adjusted rows
+from 2026-07-17 over 2,811 unadjusted ones, because Yahoo's MSGS series
+starts there: 387.41 on 07-16, 298.85 on 07-17. Its SMA200 and 52-week
+drawdown still span both scales. No re-fetch repairs it. The repair is the
+pre-07-17 daily rows divided by 1.328 and volume multiplied, with a
+`vendor_split_unadjusted` audit row, then `_rebuild_history` for MSGS.
+Display only: MSGS is in neither universe and its 8 predictions since
+2026-11-23 are cosmetic.
+
+### ~~Nine tickers stopped trading, were reused or traded OTC~~ RETIRED 2026-12-15 (owner)
+
+Retired by hand on all three stores, the 2026-11-17 way: `is_active =
+false`, `delisted_on` the last real session, `last_bar` each store's own
+newest daily bar. Every deleted row was saved first to
+`~/backups/retire-2026-12-15/` on `wivie` and the Pi and
+`C:\Users\daris\backups\retire-2026-12-15\` on the workstation. No row
+was referenced by the forward log, a prediction, a signal report, an order
+intent or a live quote.
+
+| ticker | `delisted_on` | what happened |
+|---|---|---|
+| AES | 2026-12-01 | acquired; the 12-01 bar (15.04, 74,496,917 shares) repeated on 12-03 and 12-04, deleted with their indicators, 2 hourly bars, 1 five-minute bar and 9 events that fired or entered on them |
+| TECH | 2026-12-01 | acquired |
+| VAL | 2026-11-30 | acquired; the stale report named it on 12-15 |
+| BNT | 2026-12-02 | stopped trading |
+| OGN | 2026-12-10 | stopped trading |
+| CSRA | 2018-04-03 | CSRA Inc. (General Dynamics bought it) keeps its history and its 2018 universe rows. From 2026-08-12 the symbol was the Cohen & Steers Real Assets Active ETF: 88 daily and 226 hourly bars, 146 five-minute bars, 417 events, the 2026-09-30 universe row and a dividend deleted |
+| NFX | none | Newfield's history was never stored. Every row was the Corgi NFLX 2x Daily ETF, from 2026-07-07: 113 daily, 144 hourly and 44 five-minute bars deleted, `first_bar` and `last_bar` cleared |
+| SBNY | 2026-12-14 | OTC Pink, $0.08 to $0.25. **Data kept** |
+| GJS | 2026-12-14 | a Goldman Sachs STRATS trust, about $23,700 a day. **Data kept** |
+
+**SBNY and GJS keep every row** (owner): their 1,935 and 6,628 events stay
+in the training statistics, so no measured number moves. Removing them would
+need an ADR saying the study holds operating companies plus `ETF_TICKERS`.
+Retiring only stops the fetches and keeps them out of future quarters.
+
+`event_cofire` still counts the deleted events on their dates until the
+next weekly finalize recomputes it. Research logged the 426 deleted events
+in `events_deleted`; serving's were deleted directly.
+
+### ~~INFO is a Harbor ETF, not IHS Markit~~ RETIRED 2026-12-16, rows deleted (owner)
+
+Retired like NFX: inactive, `delisted_on`, `first_bar` and `last_bar` NULL,
+every row deleted on all three stores. On `wivie`: 2,718 bars, 546
+indicators, 981 `bars_5m`, 2,394 events (all generations, none referenced),
+15 universe rows, 2 corporate actions. The workstation, on its 12-11
+copy: 2,701 bars, 544 indicators, 2,392 events. The Pi: 546 bars, 546
+indicators, 1,198 events, 22 universe rows. Backups in
+`~/backups/retire-info-2026-12-16/` on `wivie` and the Pi and
+`C:\Users\daris\backups\retire-info-2026-12-16\` on the workstation. The
+finding as recorded:
+
+The listing check's first live run named it: Yahoo's INFO is the Harbor
+PanAgora Dynamic Large Cap Core ETF (NYSE). IHS Markit, the S&P 500 member
+the symbol came from, merged into S&P Global in 2022, and its history was
+never stored. Every INFO row on `wivie` is the ETF: 546 daily and 2,172
+hourly bars from 2024-10-10, 1,258 live-generation events (2024: 80, 2025:
+648, 2026: 530), `in_train` in the eight quarters 2024-12-31 to 2026-09-30,
+no predictions. Active, no CIK, no `delisted_on`. The NFX case with a
+longer tail. The owner chose deletion: the rows were the wrong security.
+
+### ~~A reused symbol stays active~~ BUILT 2026-12-15: the nightly listing check
+
+CSRA and NFX were ETFs for months under symbols the study holds as
+companies, and SBNY traded OTC. Their bars never stopped, so the stale
+report could not see them. After the stale report, every nightly asks
+Yahoo's batch quote what each active ticker is, about 15 requests and 35
+seconds for 1,432 tickers, and reports three kinds of finding: `type`
+(Yahoo's `quoteType` is not `EQUITY` outside `ETF_TICKERS`, or not `ETF`
+or `INDEX` inside it), `otc` (an over-the-counter venue code) and
+`no_quote` (MSGS today). One `runs` row (`job = 'listing_check'`), one
+`listing_check:` log line per finding. A report, never an action, and a
+failure never fails the nightly. Under 90% of tickers answered fails the
+run as a degraded vendor day instead of reporting absences. Logic in
+`core/listing_check.py`, thresholds in `ListingCheckParams`, IO in
+`jobs/listing_check.py`. What to do when it fires: OPERATIONS.md, "When the
+nightly reports a listing finding".
+
+Not caught by it: GJS, a trust Yahoo lists as `EQUITY` on NYSE. A name or
+CIK rule would be needed for that, and one case does not justify it.
+
+### Run the vendor audit on a schedule (BUILT 2026-12-09, ADR 216)
+
+The 2026-12-08 audit compared every stored daily close with Yahoo's full
+series in 7 minutes of fetching and 40 seconds of comparison, read-only.
+**Correction (2026-12-09): the comparison did not find AVB or MSGS.**
+Yahoo keeps one AVB row and no MSGS history before 2026-07-17. The second
+step found both: one-day moves in the rows Yahoo does not serve, checked
+against recorded split ratios. `cscan vendor-audit` runs both steps on the
+first Sunday of each month (ADR 216, OPERATIONS). On the workstation's copy
+from before the repair it flagged SITM, MSGS and AVB and nothing else in
+those six tickers. The first full run on `wivie` (2026-12-09, 7m31s, after
+the repair) found 0 findings across 1,462 tickers, with EMBJ, LBRDA and
+AVB's 08-14 row under Yahoo's side. The timer's first run is
+2027-01-03 03:00 PT.
+
+### ~~Check the 2026-12-05 weekly against ADR 211~~ PASSED 2026-12-06
+
+Finalize wrote `cofire_count` on 6,080,143 rows and restamped 0 events. The
+deciding sync, Sunday 2026-12-06 13:15 PT, took 13m53s, and every one of
+research's 33,041 `event_cofire` rows matched serving. The nine extra
+serving rows it found led to ADR 215. The sync after the 2026-12-12 weekly
+took 5m11s (2026-12-13 13:32 PT), and every sync since has taken 3m59s to
+4m03s. Original entry:
+
+The first weekly since `event_cofire` shipped. In the weekly journal
+(`journalctl -u capitalscan-weekly --since 2026-12-05`) read
+`weekly: finalize — cofire_count written on N rows`, then the next
+nightly's `sync` row in `runs`. Pass: the sync takes minutes (3.5 to 12
+is normal) whatever N is, because a moved count no longer restamps an
+event.
+
+### ~~Poller predictions adopted unlinked stay unlinked~~ DECIDED 2026-12-02 (ADR 213)
+
+489 live-generation predictions the Pi wrote are permanently unlinked:
+research's own `predict` row claimed each one's event first, and ADR 195
+forbids moving it. Cause: a bar revised after the 13:15 fetch means research
+writes the slot's event on a later run (DRI, ENIC and XPO on 2026-11-24 were
+the night's three `no_slot` rows), and adoption resolved a row once and never
+again. **Fixed going forward** (2026-11-28): `nightly` runs
+`sync.relink_adopted_predictions` after the pull and before `predict`, over
+`ServingParams.relink_lookback_days` (14). It also takes a dangling link and
+skips resolved and ADR 210 rows. `scripts/backfill_prediction_event_ids.py`
+shares its SQL for older rows. Its dry run that day: 571 examined, 0
+linkable, 489 `collision`, 81 `no_slot`, 1 `ambiguous`. **Still open**: the
+489 keep research's end-of-day score in the forward log, not the one the
+reader saw. Recovering the live number would mean rewriting a recorded
+prediction, which needs its own ADR.
+
+**ADR 213, 2026-12-02 (owner).** No rewrite: `forward_log_slot_links`
+records each collided live row, the event its slot names and the later
+prediction on it; `outcomes` resolves the live row through the link, and
+the readers that measure the model skip the later row (`NOT_SUPERSEDED`).
+The nightly relink writes links from then on; the existing rows were linked
+by one `relink_adopted_predictions(engine, since=None)` after the migration.
+
+### ~~A ticker rebuild leaves the corrupt slots it did not reproduce~~ FIXED 2026-11-28
+
+`cscan add-ticker EMBJ,SNDK` (2026-11-22) rebuilt both histories after the
+split repair, and `events` upserts on its slot key, so 30 slots only the
+corrupt history produced kept their rows: 26 EMBJ, all `in_trade`, 24
+labelled by 11-28, and 4 SNDK. SNDK 2026-11-18 read `atr_14` 158.9 on a $97
+close. **Deleted on research and serving on 2026-11-28 (owner)**, 02:42 PT,
+during the weekly's backtest and ten hours before its refit. Serving matched
+on the slot key, its ids differing (ADR 163). 250 `path` rows cascaded.
+Saved first to `~/backups/stale-rebuild-2026-11-28/` on `wivie` and the Pi.
+Every prediction referencing one was already excluded (ADR 210).
+
+**Fix.** `add-ticker` now ends with `db_io.drop_unreproduced_events`: the
+rebuilt tickers' live-generation rows whose `run_id` belongs to a run that
+started before the rebuild, since `run_events` stamps `run_id` on every slot
+it writes. A row a signal report, order intent, live quote or unexcluded
+prediction references stays. Checked against research in a rolled-back
+transaction with the 30 restored: it deleted those 30 and nothing else.
+Test: `test_drop_unreproduced_events.py`.
+
+### ~~Daily bars stopped for ROKU and KVUE~~ RETIRED 2026-11-28
+
+Both acquired, not renamed: no other ticker shares KVUE's CIK, ROKU has
+none, and each closed on volume far above its average (KVUE 66M on 10-30
+against 22M, ROKU 11.5M on 11-06 against 2.5M). Retired by hand on research
+and serving as the ten were on 2026-11-17: `is_active = false`,
+`delisted_on` the last real session (KVUE 10-30, ROKU 11-06). ROKU's
+2026-11-09 bar was a Yahoo placeholder, volume 0 and OHLC all 160.52, so it
+was deleted with its indicator row and the one unreferenced `next_open`
+event that entered on it. Saved to `~/backups/retire-2026-11-28-*` on both.
+LEG and QRVO carry the same placeholder on their last day (BACKLOG
+2026-11-17), left as they are.
+
+### ~~A split's rewritten daily history kept its old indicators and events~~ FIXED 2026-12-02
+
+The nightly backtest harness failed `no_lookahead` on 2026-11-30 and 12-01.
+The violation was SOXX alone (jc 0.365, j5 0.613; EA, WBD and ROKU passed):
+its daily bars were re-fetched for the 3-for-1 of 2026-11-05 while its
+indicators before 2026-11-13 stayed on the pre-split scale, so close sat
+below the lower band on nearly every bar and 23,574 events fired. A sweep of
+every ticker's bb_mid/close found the same on APH and MNST (1.98), RUSHA and
+RUSHB (1.548) and CTVA (6.62). `refetch_history_for_new_splits` and
+`reconcile_daily_splits` rewrite every bar back to the first; the nightly
+recomputes five days. `run_bars_daily` now reports `history_rewritten`, and
+the nightly runs `_rebuild_history` for those tickers, the same steps
+`add-ticker` runs after its fetch, with indicators from the first stored
+bar. The six were rebuilt by hand with `cscan add-ticker` on 2026-12-02
+(APH, MNST, RUSHA, RUSHB, CTVA: 10,224 events where ~99,800 stood).
+**Closed 2026-12-16 (owner):** 181 predictions scored inside each split's
+corrupt window, or on an event the rebuilt history no longer fires, were
+excluded (`split_corrupt_bars`; 10 more were already excluded), and the 54
+live-generation events the rebuild did not reproduce were deleted without a
+backup: APH 4, CTVA 29, MNST 3, RUSHA 3, RUSHB 5, SOXX 10, all dated at
+their split seams. Test:
+`test_history_rebuild.py`.
+
+**Same day, the hourly repair's agreement check.** HON's 14:30 bar of
+2025-02-06 printed a 222.35 high beside ~210; the day-high ratio alone
+matched 1/0.9535 and the repair divided the day 3.6% too far (found by
+comparing each repaired day's factor with its neighbours against the
+2026-11-29 backup: 1 lone day of 3,203, none near 1.0). The high and the low
+must now name the same factor, and the written result must agree with daily
+on both. The day was restored by hand to 1.0117 (run_id
+`hourly_split_repair_manual_20261202_hon`). A dry run of the stricter rule
+writes 0 rows and leaves 136 days with a stray print as stored.
+
+### ~~Hourly bars stay unadjusted for a split recorded after them~~ FIXED 2026-11-28
+
+`run_bars_hourly` adjusts at fetch time against the splits `corporate_actions`
+holds then, and nothing revisited stored bars. SOXX's 3-for-1 of 2026-11-05
+left 497 days of its hourly history at 3.000x its daily bars (not SOXL:
+the ratio was exact on every day). 15 tickers carried the gap, CTVA at
+6.665x over 540 days. `nightly` now runs `ingest.run_hourly_split_repair`
+after `actions`, which scores each stored day against its daily bar with the
+fetch path's own detection and writes a day only when the result agrees
+within the detection margin. A dry run against research on 2026-11-28
+re-adjusted 20,490 bars across 30 tickers, every written day 0.989x to
+1.018x. Not run by hand: the weekly backtest was reading hourly bars, so the
+first nightly after it, 2026-11-29 13:15 PT, does it. Touch_30m and touch_5m
+events priced on the old bars correct at the next weekly.
+
+**The first nightly run failed and the second fix followed, 2026-11-29.**
+The upsert left out `bars.source`, and Postgres checks NOT NULL before `ON
+CONFLICT` resolves the row (PR #187). Run by hand at 17:16 PT once the
+nightly exited: 20,490 bars, 30 tickers, a rerun wrote 0. The line here
+said the spin-off tickers "already agree with daily". They did not: a
+gap check run apart from the repair found SPGI, CMCSA, HON and LEN 3% to
+7% high on 1,034 days, because a ratio near 1.0 never clears the fetch
+path's 0.10 margin, which also let an unadjusted 1.057 day pass the
+agreement check. DD, HON and PANW carried 50 more days the vendor had
+adjusted for one split of two, or the fetch had divided twice. The repair
+now snaps each day to the one known factor within
+`repair_match_tolerance` (0.005, measured: full-day noise p99 0.0018),
+drawn from every subset product of the pending ratios and each one's
+reciprocal. A dry run re-adjusted 10,856 bars across CMCSA, DD, HON, J,
+LEN, PANW, SCCO and SPGI and left 26 days matching no factor, single
+bad hourly bars such as CRWD's 1.037 of 2026-06-04. Residual risk: a
+noisy clean day on a ticker with a ratio near 1.01 (SCCO's quarterly
+stock dividends) could snap to it, an error under 1%. Test:
+`test_hourly_split_repair.py`.
+
+### ~~Two weekly refits never reached the Pi~~ FIXED 2026-11-04
+
+`artifact.fetch` skipped the download when the Pi's file carried the
+published `git_sha`, and `model_version` named only the config and the
+commit. The 2026-10-10 and 2026-10-24 refits ran at the same commit as the
+week before, so the Pi scored the following weeks on the old weights under
+the new name: 716 and 570 live predictions (OPERATIONS.md). `fetch` now
+compares bytes, and each refit's version ends in its fit time. Test:
+`test_refit_identity.py`.
+
+Found while closing "check the first scheduled runs on the ADR 204 model",
+deleted the same day: on 2026-09-29 both nightlies ran every step `ok`,
+`predict` scored under `adr175-f183b0f5-8528fa5` with 0 dropped, `actions`
+took 3m35s and 2m54s and `shares` 18 s and 17 s, and the Pi wrote 260
+predictions that week under the new model.
+
+### ~~A symbol change splits or doubles a company's history~~ DONE 2026-11-04 (ADR 207)
+
+The owner chose one symbol per company. `cscan add-ticker SKYD` built SKYD
+from 2005-12-05, and EQR and PSKY were retired on all three stores, keeping
+the 22 and 30 events predictions reference (OPERATIONS.md). **Still open:**
+the seed refresh adds a renamed symbol as a second company with five days of
+bars. It should flag a new symbol whose CIK matches a ticker whose bars
+stopped, so the next rename is handled the same way and not found by chance.
+
+Original entry:
+
+No ADR covers a symbol change, and the store handled two of them two
+different wrong ways:
+
+- **EQR became VMRK** (Equity Residential, now Vivmark Residential) on
+  2026-08-17. VMRK holds the full history Yahoo serves under the new
+  symbol, identical to EQR's to the bar (2015-06-01 closes 75.02 on both).
+  Both rows are `is_active`, so the live generation counts the company
+  twice: 9,036 events each through 2026-08-17, 95 `in_trade` and 619
+  `in_watch` on `touch` alone. EQR was still evaluated for 2026Q3, on its
+  last bar from 2026-08-17, and is on the watch list.
+- **PSKY became SKYD** (Paramount Skydance) in October. PSKY holds
+  2005-12-05 to 2026-10-16. SKYD holds 23 bars and no indicators, which
+  need 280 sessions, so the company has fired nothing since 2026-10-16.
+  Yahoo serves SKYD from 2005-12-05, so a plain backfill would double it
+  the way VMRK doubles EQR.
+
+**How a new symbol gets its bars.** The seed refresh adds the row, and the
+nightly fetches a 5-day window for every ticker (`cli.py`, `start = end -
+timedelta(days=5)`). Nothing fetches the history of a ticker that has none;
+`cscan add-ticker` does, by hand. Options in DECISIONS.md Open items. After
+the decision, the refresh should flag a new symbol that shares a CIK with
+one whose bars stopped (share classes share a CIK too, with current bars on
+both).
+
+### ~~Notes and debentures were ingested as companies~~ DELETED 2026-11-04 (owner)
+
+Deleted from research, serving and the workstation copy, every row saved
+first. CCZ's one signal report and one order intent stay as poller records
+(OPERATIONS.md). Original entry:
+
+`nasdaq._NOT_COMMON` excluded preferreds, warrants and units by name, and
+named nothing about notes. 21 exchange-traded notes, debentures and
+exchangeables of large issuers reached `tickers` through
+`run_exchange_expansion`: SOJC, SOJD and SOJE (Southern), DUKB (Duke), TBB
+(AT&T), CCZ (Comcast ZONES), CMSA, CMSC and CMSD (CMS), PRS, PFH and PRH
+(Prudential), KKRS, BNH, BNJ, BEPJ, BIPH, BIPJ (Brookfield and KKR), SREA
+(Sempra), AQNB (Algonquin) and CGABL (Carlyle). `crit_mcap` resolves by
+CIK, so each carries its issuer's share count times a ~$25 note price: CCZ
+read $137.1B and TBB $129.0B on 2026-09-30. None was ever `in_trade`;
+8,110 events reached `in_watch`, and CCZ is on the 2026Q3 watch list.
+**The filter is fixed** (2026-11-04, `test_nasdaq_fetch.py`): it now drops
+`notes`, `debentures` and `zones` as whole words, which removes 24 rows
+from the cached 2026-11-04 listings and no common stock. **The 21 rows
+already in `tickers` remain**, with 145,296 events across all generations
+and no predictions. Deleting them is the owner's call (DECISIONS.md Open
+items). `run_exchange_expansion` has no caller, so nothing re-adds them.
+
+### ~~Three companies held three months of history~~ REPAIRED 2026-11-04
+
+HUBB, FISV and Q are in the committed seed (`data/universe_union.csv`,
+2026-08-01), and each held daily bars only from 2026-08-12: 58, 51 and 59.
+Yahoo serves 8,013 for HUBB and FISV, from 1995, and 257 for Q, from
+2025-10-27. Why the first backfill missed them is not known. `cscan
+add-ticker HUBB,FISV,Q` rebuilt them on `wivie` (OPERATIONS.md). Q stays
+without indicators until it reaches 280 sessions, about 2026-12-07.
+(Checked 2026-12-16: Q has SMA200 rows from early December and 14 events.)
+The incremental sync would have shipped their events and kept serving's
+three months of chart, because it shipped whole histories only for
+tickers serving held no rows for. It now also ships a ticker whose first
+row on serving is later than on research (`sync._backfill_tickers`).
+The 2026-11-04 premarket sync shipped all three whole, and serving
+matches research row for row (OPERATIONS.md).
+An audit of all 1,472 active tickers against Yahoo the same day found no
+other late start except SKYD (above). Do not re-audit the 40 with fewer
+bars than Yahoo: `flat_zero_volume_bar` rejects account for them
+(OPERATIONS.md).
+
+### ~~No timer evaluates a new quarter's universe~~ DONE 2026-11-03: `monthly` runs it
+
+The owner chose `monthly` (DECISIONS.md Open items): four evaluations a
+year, and membership needs no earnings timing. `cscan monthly` evaluates
+the latest completed quarter when the live generation has no rows for it,
+then runs `events` from the quarter's last day to today, so those events
+carry the new membership. It refuses while another job runs (ADR 060), and
+the unit retries hourly, up to 60 times. The first scheduled evaluation is
+2027-01-01, for 2026Q4. Test: `test_monthly_universe.py`.
+
+Original entry: ADR 014 makes trade membership quarterly and automatic ("membership changes
+on its own with no manual review"), and DESIGN §4.12 lists the `universe`
+evaluation as quarterly. No timer ever ran it. ADR 080 planned `monthly` for
+retrain, calibrate and promote, which moved to `weekly` (ADR 184/185), so
+`monthly` is a no-op and every quarter in `universe` was evaluated by hand.
+2026Q3 ended on 2026-09-30 and was evaluated on 2026-11-03, 33 days late
+(OPERATIONS.md). The next quarter ends 2026-12-31.
+
+Two places to wire it, **owner's call** (DECISIONS.md Open items):
+
+- **A step in the nightly chain.** After `indicators`, evaluate the latest
+  completed quarter when the live generation has no rows for it. The first
+  premarket after a quarter ends runs it on freshly fetched bars, and the
+  same chain's `events` step stamps the new membership. A failed night
+  retries the next night.
+- **`monthly` on the 1st.** Matches the original slot. It runs at 03:00,
+  before the premarket re-fetches the quarter's last bar, and a failure
+  waits a month.
+
+Either way the step must not run while a backtest runs (ADR 060). Until it
+is wired, run it by hand after each quarter end (CLAUDE.md, Scheduling).
+
+### ~~Some debounce slots hold two `touch` events~~ FIXED 2026-11-17 (PR #163)
+
+**Cause.** `signal_type` is in the `events` upsert key, so when a slot's
+inputs change between runs the next run writes the new type as a new row
+and the old one stays. Two ways the inputs change, both found on the live
+generation:
+
+- **A bar revised the morning after.** Ids settle the HWM question below:
+  `bb_lower_touch` holds id 187,191,373, among the ids the 10-09 runs
+  minted, so the 10-09 05:46 `events` run wrote it right after that
+  morning's fetch revised the 10-08 close. The "inserted 2026-11-03" reading
+  came from min and max ids by `run_id`, which a rerun moves onto old rows.
+- **A history re-adjusted.** CTVA's whole series was rescaled on 2026-10-08
+  (its 2022-08-15 close now reads 9.24), which reclassified old dates. CTVA
+  held 411 of the duplicate slots, back to its first bar in 2019-06, which
+  is why the duplicates started in 2019.
+
+**Fix.** `run_events` and `run_backtest` call
+`db_io.drop_superseded_slot_events` after each write. It deletes any other
+type in a slot the write filled, keyed on `(config_hash, ticker,
+signal_date, side, entry_kind)`, and keeps a row a prediction, signal
+report, order intent or live quote references.
+
+**Cleanup, 2026-11-17.** Research held 1,782 duplicate slots. In each, the
+row from the newest run stayed. 1,743 older rows were deleted (423
+`next_open`, 474 `touch`, 423 each `touch_30m` and `touch_5m`), saved to
+`~/backups/retire-2026-11-17/stale-slot-events.csv.gz` on `wivie`. 39 stay
+because the forward log references them, HWM's `bull_close_below_lower`
+among them. No slot had a tie. The workstation got the same keys (1,715
+rows, its fork being older). Serving got them after the catch-up sync:
+878 rows, the other keys having no row there, saved to
+`~/backups/retire-2026-11-17/stale-slot-events-serving.csv.gz` on the Pi.
+
+Original entry:
+
+DESIGN §4.7 allows one event per ticker, per band, per day
+(`core.signals.debounce_key`). On the live generation, 168 slots in 2026
+hold two `touch` rows with different `signal_type`, 35 to 60 a year in
+2019-2025, and none before. Example: HWM on 2026-10-08 holds
+`bull_close_below_lower`, written by that day's nightly, and
+`bb_lower_touch`, written when `cscan events --lookback 35` re-ran the
+window on 2026-11-03. Neither writer deletes, so a row the detector stops
+producing stays. Cause not traced. Candidates: a bar revised after the
+13:15 fetch, or the backtest keeping a slot `run_events` no longer fills.
+Check what the site shows for one of these slots before deciding on a sweep.
+
+**Traced further 2026-11-04, on HWM 2026-10-08.** The stored bar closes at
+222.56, two cents above that day's own lower band (222.54), so the
+close-confirmed flag reads false and the detector now gives
+`bb_lower_touch`. The `bull_close_below_lower` row was written by the
+10-08 13:33 nightly and by no run after it: every upsert sets `run_id`,
+and that row's never moved. The `bb_lower_touch` row's id falls inside
+the 2026-11-03 rerun's range, so that rerun inserted it, though nine
+`events` runs covered 10-08 between 10-08 and 10-14, a full-history pass
+among them. Why none of them wrote it is the open question. Also, "neither
+writer deletes" is incomplete: ADR 150's sweep deletes a session's
+unreconciled poller rows (`cli.py`), and `db_io` deletes the events on
+dates whose bars are purged.
+
+### ~~Ten tickers stopped trading and stayed active~~ RETIRED 2026-11-17 (found 2026-11-08)
+
+EA, LBRDK, LBRDA, AVB, LEG, CRNX, APGE, QRVO, WBD and ACA stopped trading
+between 2026-08-04 and 10-22, and Yahoo agreed on each. None is in the S&P
+500 scrape, none shares a CIK with another ticker, so none is a rename (ADR
+207's case). **Nothing in the code retires a ticker**: `run_tickers_refresh`
+upserts `is_active = true` for current constituents and never sets it false,
+so a company acquired after the 08-01 seed stayed active. Each nightly still
+fetched all ten, AVB logged 2,590 `close_outside_range` rejects after
+08-24, the poller skipped EA and WBD every session as stale, and with
+`delisted_on` empty the ingest guard against a reused symbol (the FB and
+PCLN case) did not cover them.
+
+**Retired by hand on all three stores (owner, 2026-11-17).** `is_active =
+false`, `delisted_on = last_bar` = the last daily bar on research. History
+stays, unlike ADR 207's renames, because a delisting is the survivorship
+case ADR 035 keeps. Also deleted, saved first to
+`~/backups/retire-2026-11-17/` on `wivie` and the Pi: 8 stale daily bars
+that only serving held (EA's four after 08-04 all read 209.70, LBRDA and
+LBRDK repeat 08-19's close on 08-20 and 08-21) and the 8 indicator rows
+computed from them, on research and serving. The nightly reads `WHERE
+is_active` (`cli.py:68`), so it no longer fetches them.
+
+**~~Still open: a flag, not a rule.~~ BUILT 2026-11-18.** An active ticker
+with no daily bar in more than 10 sessions (`StaleTickerParams.
+stale_after_sessions`, counted on `trading_days`) is reported by the
+nightly, with a CIK check for a new symbol first (ADR 207): a stale ticker
+whose CIK an active ticker with current bars shares is listed first as a
+possible symbol change. The step runs after both bar passes and before
+`indicators`, prints `stale_tickers:` lines in the nightly log, and writes
+one `runs` row (`job = 'stale_tickers'`, `notes` = the count and the first
+ten). Logic in `core/stale_tickers.py`, query in `jobs/stale_tickers.py`. It
+writes nothing else and a failure never fails the nightly. Retirement stays
+manual: a long trading halt looks the same, and a retired ticker is never
+fetched again. What to do when it fires: `OPERATIONS.md`, "When the nightly
+reports a stale ticker".
+
+### ~~Backups were never built~~ BUILT 2026-11-04 (ADR 206)
+
+`cscan backup`, daily at 16:30 PT on `wivie`, to `~/backups/capitalscan` on the
+Pi through a key whose forced command reaches that folder only. The owner
+chose the Pi after asking whether the three live copies suffice: they cover
+losing one machine, and none is a snapshot. Original entry:
+
+ADR 083 plans a nightly dump and a monthly copy to a GitHub Release. No
+job backs up either database. On `wivie` the only dump is a hand copy of
+serving's `predictions` and `outcomes` from 2026-09-20. The plan no longer
+fits: the research database is 30 GB, and a Release on this public repo
+would publish it. What no rerun rebuilds is small: the forward log and
+poller records (under 200 MB) and hourly bars older than Yahoo's 730-day
+window (262,359 rows, growing daily). Options in DECISIONS.md Open items.
+
+### Session 30 handoff (2026-09-22/23)
+
+Four things shipped, three of them measured rather than reasoned. All three
+machines are at `d46ec80`.
+
+**1. `cscan events` is 8.6x faster serial, 16.6x with `--workers`**
+(2026-09-22, PR #82). Per-bar pandas overhead: membership re-resolved per
+bar, close-confirmed flags assigned through pandas' missing-key insert path
+(17.0 s of a 48.6 s profile), and the prior indicator row found by scanning
+every date. Byte-identical output on both paths. Nightly's `events` step
+went 3.5 -> 2.0 min in the wild. Full entry in *Closed*; timings in
+`TIMINGS.md`.
+
+**2. Regime-aware calibration is refuted** (ADR 199, PR #83). Item 3c's
+proposal -- fit the reliability table separately above and below the
+200-day line -- is **worse in both time directions** (mean |bias| 0.0150 ->
+0.0185 and 0.0157 -> 0.0237), winning 10 of 36 field x cell x direction.
+The cause is sample, not regime: the thin side carries `n_eff` 1,090
+against the pooled 18,353. **Nothing on the 3c list is now untested**, and
+the transition remains unexplained with no proposal on the table.
+
+**3. The forward log was stalled and is not any more** (ADR 200, PR #86).
+`cscan outcomes` had resolved **0 predictions on four consecutive nights**
+with every nightly step reporting `ok`. `peak_labels` wrote labels for
+`in_trade` rows; `path_backfill`, which produces the data it reads, prices
+`(in_trade OR in_watch)`. One predicate of difference, and 2,767
+predictions sat on events with a complete path, an entry price and no
+label. Widening it resolved **1,350 on the first run** -- the log went
+8,293 -> 9,643, +16% in one command.
+
+**4. The bull close is badged like the bear one** (PR #85). Display only;
+both types stay enabled and unchanged in the backend. `DESIGN.md` §11.2.
+
+**What this session is a lesson about, and it happened twice.** Both real
+defects were **two places that had to agree, with nothing connecting
+them**: the reversal type list (excluded in two components, both naming the
+bear side alone) and the label population (`in_trade` against
+`(in_trade OR in_watch)`). Neither raised an error, because a job asked for
+a narrower population and delivering it exactly is not failing. Both are
+now tied together by a shared constant plus a test that names which side
+moved -- `web/lib/format.ts::REVERSAL_TYPES` and
+`test_label_scope_matches_path.py`.
+
+**Continued 2026-09-24.** ADR 198's code removal landed (three days after
+the ADR); the stale `cscan indicators` warning in CLAUDE.md was corrected
+after surviving twenty days as a recorded-but-unfixed defect; **item 3b was
+retired** as obsolete; and scoping it surfaced that **ADR 176's ranking
+gate was never wired to a surface** -- see that item below.
+
+**Open, small, and deliberate:**
+
+- **22,967 unresolved predictions are `cosmetic = true` and will never
+  resolve. That is correct.** They sit on events in neither universe
+  (ADR 178), which are excluded from `path` on purpose -- 3,609,960 of them
+  took `path_capture` from 97 s to over an hour on 2026-09-08. Verified
+  2026-09-23: every row in that residual carries the flag. **Do not
+  re-raise this as a forward-log gap.**
+- **Nightly grows by ~5 minutes.** `peak_labels` goes 3.0 -> ~8 min at the
+  widened scope (8m22s measured on the backfill run, which also swept
+  history in one pass). Measured total is **49.9-51.0 min** across the last
+  six 16-step nights, so expect ~55. Confirm against the 13:15 run before
+  quoting it; one measurement is one regime. The dominant costs are
+  elsewhere: `actions` 13.7 min and `shares` 10.1 min are half the run.
+- **~~Item 7's completion date needs re-deriving~~ -- moot 2026-09-27:**
+  item 7 is superseded by ADR 193's weekly rolling calibration (see item 7).
+  Original text: **Item 7's completion date needs re-deriving from measured nightlies**,
+  not from the prediction count. See that item for why the old estimate was
+  wrong.
+
+### Deferred from the slot-keyed adoption review (2026-09-20)
+
+Six minors the branch's reviews found and deliberately did not fix. None
+blocks adoption; each says what would make it matter.
+
+1. **~~Nightly's unlinked counts cover the whole floor-scoped frame~~ --
+   FIXED 2026-09-25.** `_pull_predictions` drops ids research already holds
+   before the remap, so every count describes this pull's new rows. Writes
+   are unchanged (`insert_new` skipped those ids anyway). The night before,
+   nightly logged 115 unmapped across the whole 540-row selection while
+   inserting 125. Original text: **Nightly's unlinked counts cover the whole floor-scoped frame**, not the
+   rows written that night, so the 100 legacy adopted rows report
+   `collision` or `no_slot` on every nightly forever. Scope the counts to
+   rows actually inserted, or date-bound the selection, before anyone learns
+   to ignore the line.
+2. **~~`slot_side` raises on an unknown `signal_type`~~ -- FIXED 2026-09-27.** Worse than written: since #1 a never-inserted row returns every night, so one bad row would have blocked all adoption forever. `_apply_slot_remap` now leaves such a row unresolved, counted as `no_slot`, with a warning naming the type; an event with an unknown type cannot own a slot. `slot_side` itself still raises, and no side is ever guessed. Original: **`slot_side` raises on an unknown `signal_type`.** With no date bound on
+   selection, one bad serving row would fail adoption every night, hidden by
+   nightly's broad `except`. Low risk while `core/cells.py` covers every
+   `SignalType`; it bites the day a member is added without a side.
+3. **~~The test fakes restate the adoption SELECT's columns~~ -- FIXED 2026-09-27.** `sync.SLOT_REMAP_INPUT_COLUMNS` and `SLOT_EVENT_COLUMNS` name them once; the guard, the event SELECT and both test files' fakes build from them. Original: **The test fakes restate the adoption SELECT's columns** in
+   `test_pull_predictions.py` and `test_slot_remap.py`, so a column added to
+   the real query drifts silently. Derive both from one constant.
+4. **~~`_apply_slot_remap`'s input guard omits `event_id`~~ -- FIXED 2026-09-27** (the guard enforces `SLOT_REMAP_INPUT_COLUMNS`, which includes it). Original: **`_apply_slot_remap`'s input guard omits `event_id`**, so a frame missing
+   it raises `KeyError` rather than the guard's `ValueError`. Unreachable
+   through `SELECT *`.
+5. **~~The backfill takes no table lock~~ -- MOOT, measured 2026-09-27.** A dry run against `wivie` found 125 unresolved adopted rows and **0** it could link (81 `no_slot`, 44 `collision`); the script has nothing left to write, so there is no write to race. Sampled `no_slot` rows (ADI, L on 2026-09-25) have no event on either store: an intraday touch the end-of-day pass did not confirm, swept by ADR 150. Original: **The backfill takes no table lock.** A concurrent nightly can race it
+   into a unique-index violation; the loser rolls back cleanly and a rerun
+   converges. Documented as a run window instead: after a finished nightly,
+   before the Pi's 06:45 session.
+6. **~~The backfill replays the slot lookup once per unresolved row~~ -- MOOT** for the same reason as #5: 125 rows, one-off, nothing to link. Original: **The backfill replays the slot lookup once per unresolved row** to split
+   `no_slot` from `ambiguous`. Fine for ~100 rows once; not for a hot path.
+
+### Command audit, 2026-09-24 — every CLI command checked for a caller
+
+Prompted by `cscan breadth` turning out to be scheduled nowhere. All 49
+commands were checked against the three chains, `scripts/`, and the docs.
+
+**One dead command, now removed.** `cscan logs logs-tail` was the last
+survivor of the 23 `NotImplementedError` stubs in `Session 0: Scaffold`
+(2026-07-31); the other 22 were implemented over the following two months.
+Its only live effect was advertising a capability in `--help` that raised
+on any invocation.
+
+**It did have an origin, and the origin is why it is safe to delete**
+(owner, 2026-09-24): the Session 0 planning asked for *logging everywhere*,
+and this command was that requirement's CLI shape. The requirement was then
+met properly and somewhere better -- **`runs` holds every job's history in
+the database**, queried directly and read by `cscan system-status`, and
+`journalctl -u capitalscan-*` holds the process output with following and
+time filtering a wrapper would not have had. So the stub is superseded
+rather than abandoned: the thing it stood for exists, and nothing was lost
+by removing the placeholder. **Deleting an unimplemented stub needs this
+check** -- an empty command can be a forgotten requirement rather than dead
+code, and the two look identical in the source.
+
+**`cscan positions open/close/list` works and has never been used --
+DECIDED 2026-09-25: keep it, and it now has a doc line.** Zero rows in
+`positions`; the sibling `order_intents` seam is alive at 1,926 rows.
+
+**What it is for, from ADR 073, which is the argument for keeping it:** the
+trade log is *"a second forward record measuring **user decisions** rather
+than model predictions, and comparing the two is directly informative about
+whether the system helps."* `outcomes` measures the model against what
+happened; this would measure **you** against what happened, and the
+comparison answers a question neither record answers alone -- when you
+overrode the model, were you right? ADR 074 already reserves
+`compare_positions` as the tool that joins them.
+
+**Why retiring was rejected on cost, not merit.** `v_positions` reads the
+table (`db/schema.sql:1228`), and `test_v_positions_config.py` uses that
+view to enforce an **unrelated** invariant -- that `serving_config` matches
+live `ExitParams` (ADR 115). Retiring therefore means a migration dropping
+a table and a view, amending ADR 048 and ADR 073, and **rehoming a live
+test guard that has nothing to do with trade logging**. That is a lot of
+moving parts to remove something that costs nothing dormant. Zero rows is a
+usage cost -- it needs a trade logged by hand -- not a design fault.
+
+**Five commands are outside every chain and script by design** and stay
+that way: `scan`, `preflight`, `backfill`, `validate`,
+`verify-indicators`. All are documented research or ops tools.
+
+**No other command writes something nothing reads** -- the `breadth` class
+of defect. Every remaining command feeds a chain, backs a surface, or
+prints for a human.
+
+**A false positive worth recording, because the method produced it.** The
+first pass reported a command registered as `syn` rather than `sync`. That
+was the audit script's own bug -- `"sync".rstrip("_cmd")` strips the
+trailing `c`, because `rstrip` takes a character *set*. `cscan sync` is
+correct and all 52 doc references are right. **Verify a tooling finding
+against the tool itself before believing it**, which is the same lesson as
+`verify-with-a-different-instrument`.
+
+### ~~ADR 176's ranking gate was built and never wired to anything~~ -- ANSWERED 2026-09-25: dormant by decision
+
+**Closed 2026-11-18.** The gate stays unwired because the forward log refutes
+its ranking claim (ADR 176 amendment, below). `core/breadth.py`'s module
+docstring now says so first, so the next reader of that file does not take
+the gate for pending work. The breadth series keeps running nightly as a
+model input (ADR 204). Do not wire the gate without a new measurement.
+
+**Found 2026-09-24 while scoping item 3b, and the staleness is the symptom
+rather than the defect.**
+
+`cscan breadth` fills `market_days.breadth_ma_above` and
+`breadth_chg_60d`. Measured on `wivie`:
+
+| | |
+|---|---|
+| newest `breadth_ma_above` | **2026-09-01** |
+| newest `market_days` row | 2026-09-23 |
+| NULL sessions since January | **17** |
+
+**Why it stopped: nothing ran it.** `cscan breadth` had exactly one
+caller -- its own CLI command. It was in no chain: not `nightly`, not
+`weekly`, not `monthly`. It updated when someone typed it, and nobody had
+since 2026-09-01.
+
+**FIXED 2026-09-24: breadth now runs in `nightly`, after `indicators`.**
+Six seconds for the full 5,333-session history against a ~55 minute
+nightly, so the cost does not depend on the gate ever being displayed. The
+backfill run that day took the column current (latest 0.571, gate open).
+**The scheduling half is done. The wiring half is not, on purpose (see
+ANSWERED below).**
+
+**Why nobody noticed, which is the part worth keeping.** `ranking_gate_open`
+is called from exactly one place: `jobs/breadth.py`, to print a line in that
+command's own report. Checked across `handlers/`, `mcp/`, `web/lib`,
+`web/components`, `web/app` and the serving views:
+
+- no handler reads it
+- no MCP tool reads it
+- no serving view has a breadth column
+- `InferenceModal.tsx` names the 0.68 threshold **in a code comment**
+  explaining why the modal exists. It does not read live breadth; the
+  caveat text beside every number is static.
+
+So ADR 176 shipped the classification, `GATE_OPEN_LABEL` /
+`GATE_CLOSED_LABEL`, the reader-facing copy in `GATE_CLOSED_DETAIL`, a
+sweepable `breadth_rank_floor`, a migration and a test suite -- and the
+gate reaches no reader. `core/breadth.py` says the labels live there "so
+the web copy, the MCP tool description and the CLI cannot drift apart";
+two of those three consumers were never built.
+
+**A column nobody reads does not announce that it stopped updating.** That
+is the whole mechanism, and it is the third instance this week of the same
+shape: a thing that is correct in isolation, connected to nothing, failing
+silently. See also the label population (ADR 200) and the reversal type
+list.
+
+**ANSWERED 2026-09-25: the gate stays dormant, and it is not an
+oversight any more.** With `cscan breadth` scheduled (2026-09-24) and the
+forward log unstalled (ADR 200), the out-of-sample test ADR 176 asked for
+became possible for the first time -- and it **refutes the ranking claim**:
+AUC 0.6381 above the floor against 0.6108 below, on 9,656 resolved
+predictions. Wiring it would print "Ranking unreliable" on days when
+ranking is measurably fine. What really splits across 0.68 is the base rate
+(0.5587 / 0.4042) and therefore calibration. -> ADR 176 amended,
+RESULTS 2026-09-25.
+
+**Kept for the record, because the reasoning was right even though the
+conclusion moved.** The original question was:
+
+- **If yes** -- ADR 176's own evidence is strong (AUC 0.6255 below the
+  floor against 0.5154 above it, and the low band *inverts* there, so a low
+  `p_touch` above the floor is not evidence against a name) -- then wiring
+  it and scheduling the job land together, in one change. The staleness
+  fixes itself as a side effect.
+- **If no**, then ADR 176 is superseded in practice and should say so, and
+  `cscan breadth` becomes a research command with no schedule, which is
+  what it already is. Write that down rather than leaving a gate that looks
+  live in the code and is not.
+
+**Not urgent, and nothing is currently wrong for a reader**: no stale
+number is displayed, because no number is displayed. The exposure is that
+the next person to read `core/breadth.py` will reasonably assume the gate
+is live.
+
+### ~~`exit_reason = 'timeout'` covers two different facts~~ -- FIXED 2026-09-25
+
+`ExitReason.UNFINISHED` (`'unfinished'`) is what `core.exits.resolve_exit`
+now returns when the loop falls through on a window shorter than
+`max_hold_days`. Fill and return are unchanged. DESIGN §5.5 carries the
+rule. Measured on the live generation that day: 7,569 of 2,263,549
+timeouts held fewer than five bars.
+**Stored rows change when a backtest next rewrites them**: `nightly`
+relabels recent events as their windows complete, and the next `weekly`
+relabels the historical ones. No migration, because the value is computed
+by `core/` and a SQL backfill would be a second exit implementation
+(invariant 2). Original entry kept:
+
+
+**Found 2026-09-08 from a user question about SPG.** A trade closed because
+the forward data ran out is labelled `timeout`, identically to one that
+held its full `max_hold_days = 5`. SPG shows five consecutive signals all
+exiting on 2026-09-04 -- the last bar -- with holding days 1, 2, 3, 4 and 5.
+Only the last is a real timeout.
+
+**Measured: 1,455 of 788,718 timeouts have `holding_days < 5`, or 0.18%.**
+Small, and worth stating plainly because an earlier note in this session
+implied it contaminated `net_ret` broadly. It does not.
+
+But those 1,455 rows carry a return computed over an arbitrarily truncated
+window, and they are counted as completed trades in every statistic that
+groups by `exit_reason`. A signal from yesterday sits in the same bucket as
+one that genuinely ran five sessions.
+
+**The fix is a distinct reason**, `unfinished` or similar, set when the exit
+bar is the last available rather than the horizon. It changes no return,
+only what the row claims about itself. Cheap, and it makes the count of
+"real" timeouts honest.
+
+**Related, already fixed:** the UI said `N/A: awaiting entry` for a
+`next_open` event whose following session has not happened. That read as
+"not computed yet" when it means the opposite -- the backtest looked and
+correctly wrote nothing. Now `N/A: awaiting next open`.
+
+### ~~`sync --incremental` cannot see backwards~~ -- FIXED 2026-09-25, ADR 201
+
+**Built as a trigger-stamped `events.modified_at`** (migration
+`e6b3d9a1f472`). The incremental sync now also ships any older event
+changed since the previous `ok` sync, whichever job changed it. The
+measurement that made it urgent: August signals carried 6,327
+`peak_ret_10d` labels on research and 4,025 on serving, because
+`peak_labels` writes past the seven-day overlap. **One full `cscan sync`
+after deploying heals the rows rewritten before the trigger existed.**
+The rule below no longer binds after that. Original entry kept:
+
+
+**Found 2026-09-08 the hard way.** `_incremental_bounds` computes
+`events_from` as `max(signal_date)` **on the serving database**. Serving
+already held 2026-09-08, so an incremental sync shipped only events on or
+after that date and skipped every earlier row the cosmetic backtest had
+rewritten -- and would have skipped them on every future run too.
+
+The symptom was not an error. `cscan sync --incremental` reported
+"synced 118,340 rows" and exited 0, while serving sat at **699,402 events
+against research's 10,823,948** and 550 predictions pointed at events
+serving had never seen. On the page that read as an empty `Inference`
+column: 62 of 63 rows showing "no inference".
+
+**The rule: any job that rewrites events with a `signal_date` in the past
+needs a full `cscan sync` afterward.** The cosmetic backtest is one.
+`--phase finalize` is another -- it rewrote `cofire_count` on 10.8M rows,
+almost all of them historical.
+
+**Worth fixing properly rather than remembering.** Options, cheapest first:
+
+1. **Watermark on `computed_at` rather than `signal_date`.** A rewritten
+   row gets a new `computed_at`, so the watermark advances with the write
+   rather than with the event's date. Needs the column indexed.
+2. **Make `run_backtest` and `finalize` record the oldest `signal_date`
+   they touched**, and have sync read that.
+3. **Warn when the row counts diverge** by more than some factor. Cheapest
+   of all and catches every variant, including ones not thought of.
+
+Until one lands, the workaround is a full sync, which is ~14 tables from
+the 1996 cutoff.
+
+### Session 29 corrections (2026-09-08)
+
+Five things were stated wrongly during this session and corrected by the
+user. They are recorded because each was wrong in a way that would have
+shipped:
+
+1. **`in_watch` rows are backtested.** They always were --
+   `research/backtest.py` reads both flags from `universe` and writes both,
+   and 192,545 watch-only touch events carry entry prices. The "outside
+   universe" label was a *display* bug: `v_ticker_events` never exposed
+   `in_watch` (fixed, migration `d8c40a5b71e9`). No backtest re-run was
+   ever needed.
+
+2. **"N/A: watch universe" was also wrong.** Membership is never the reason
+   a result is missing. `entry_date` is: no entry means the window has not
+   opened, no exit means it has not closed. AAPL is in the watch universe
+   *with* a -4.27% return on 2026-08-31.
+
+3. **Live inference in the poller is NOT superseded by the button.** Both
+   ship. The poller and `nightly` populate the column; the button covers
+   arbitrary tickers and past dates.
+
+4. **"Not backtested" on TS, RPRX, QCOM, ADM, EXPE, CIEN was a false
+   alarm** -- all `in_trade`, all with entry prices, missing only an exit
+   because the five-day window opened on 09-03/09-04. `weekly` missed
+   nothing.
+
+5. **Stochastic-only signals cannot be touch-backtested, ever.** No band
+   level means no fill price. That is structural, not a gap, and no full
+   backtest changes it.
+
+**The one real data gap** is 4,407 touch events with neither flag --
+outside the universe entirely for that quarter, never backtested. That is
+the cosmetic-backtest item, and it is a scoped change to the backtest's
+candidate query rather than a re-run.
+
+**Agreed in session 29 (2026-09-08), not yet built.** In build order --
+each depends on the one above it.
+
+1. **~~Persist the fitted model and serve it from numpy~~ -- SHIPPED, verified against the code 2026-09-27.** `jobs/artifact.py` saves and publishes the `.npz` artifact and raises `StaleArtifact` on a mismatch; `core/inference.py` runs the numpy forward pass; `weekly` publishes to serving (ADR 185) and the Pi scores with `--serving`. Original text: Persist the fitted model and serve it from numpy. ADR 174 refits
+   every run so a fit cannot outlive the feature code that built it. A
+   per-ticker button cannot wait 12 minutes, so the artifact has to be
+   stored -- but keep the guarantee by stamping it with `git_sha`,
+   `config_hash` and a hash of the ordered feature list, and **refusing to
+   serve** when any disagrees with the running code. A stale artifact then
+   fails loudly instead of scoring the wrong columns.
+
+   **Export weights to `.npz` and do the forward pass in `core/` with
+   numpy, not torch.** The model is a 3-layer MLP plus six linear heads --
+   ~282k parameters, about 1.1 MB float32 -- and dropout is a no-op at
+   inference, so a prediction is nine matmuls and a softmax. That keeps the
+   2 GB ARM wheel off the Pi entirely and satisfies invariant 1, since it
+   is arithmetic with no IO. Refresh **weekly**; a config change forces a
+   refit through the hash check automatically.
+
+2. **~~Rename `p_adverse_*` in the UI~~ -- DONE in PR #66 (`4e9510d`), recorded 2026-09-26.** The labels are side-aware (`web/lib/format.ts`: a short reads "Falls 2% in 5 days" in the signal's direction and "Rises 3% in 5 days" against it), and the modal groups them under "In the signal's direction" and "Against the position". Original entry: **Rename `p_adverse_*` in the UI. "Moves 3% against" did not read
+   clearly -- user's words, 2026-09-08.** Shipped as a placeholder in
+   `MODEL_FIELD_LABELS`, not as a settled name. It is side-adjusted -- against a short is *up* -- so "falls
+   3%" would be wrong half the time and wrong in the expensive direction.
+   No better phrasing agreed yet; the current wording ships as a
+   placeholder. `MODEL_FIELD_LABELS` in `web/lib/format.ts` is the one
+   place to change it.
+
+3. **~~The inference column~~ -- SHIPPED, verified 2026-09-27.** `Screener.tsx` has the `Inference` column (`InferenceCell`, an ellipsis button with no number in the grid) opening `InferenceModal`; the `Str` column is gone. Original text: The inference column. Drop `STR`; tighten the Signal-to-bands gap;
+   add an `Inference` column right of `Fired` whose cell is a small square
+   with an ellipsis -- no number in the grid, which is what stops a reader
+   eyeball-ranking a column the breadth gate says is not rankable. Clicking
+   opens a modal with the full distribution, `p_touch_*`, `p_adverse_*`,
+   the interval, `n_eff` and the gate tier. **Populated automatically on
+   nightly and live poller runs.**
+
+4. **~~Inference on the ticker/graph page~~ -- SHIPPED, verified 2026-09-27.** `PredictButton` ("Predict movement") on `Ticker.tsx` opens the same modal. Original text: Inference on the ticker/graph page, for any searched ticker and any
+   past report. Deliberate click rather than automatic. Same panel as the
+   modal.
+
+   **This SUPPLEMENTS DESIGN 7.9's live inference, it does not replace
+   it** (corrected 2026-09-08). Both ship: the poller and `nightly` run
+   inference over their own rows so the `Inference` column is already
+   populated when the page loads, and the ticker page adds on-demand
+   inference for tickers and dates neither job covered. The button is the
+   arbitrary-lookup path, not a substitute for the batch one.
+
+   **This is what makes item 1 mandatory rather than convenient.** The
+   poller runs on the Pi. Live inference there means the Pi must score a
+   model, and a 2 GB torch wheel on ARM is not the way -- the numpy forward
+   pass over exported weights is.
+
+5. **~~`v_screen` still filters `next_open`~~ -- RESOLVED 2026-09-25, B + C.** Migration `f4a9c2e71b58`: the dead prediction columns are gone and the `touch` twin's prediction is exposed under a `touch_` prefix; see DECISIONS.md Open items. Original entry: **`v_screen` still filters `next_open`.** Harmless today -- every real
+   query in `screen.ts` reads `v_screen_live` -- but it means the two views
+   serve different entry conventions after ADR 177, and the next person to
+   query `v_screen` directly will get the superseded model's rows.
+
+   **Measured 2026-09-25, and it needs the owner's call rather than a
+   patch.** On `wivie` the view holds 73,123 rows and **zero** carry a
+   prediction: its `predictions` join matches `p.entry_kind =
+   e.entry_kind`, the view selects `next_open`, and ADR 177 scores `touch`
+   only. No handler reads those columns (`handlers/screen.py` takes the
+   event and cell columns), so nothing a reader sees is wrong. The fix
+   depends on whether `grain="next_open"` survives, which is a product
+   decision: see DECISIONS.md, Open items.
+
+6. **~~`breach_depth` should be deleted~~ -- DONE in ADR 177.** Removed
+   from `DERIVED_FEATURE_COLS`, the `_breach_depth` function deleted, and
+   `TestBreachDepthIsGone` asserts both. `docs/model_spec_adr170.json`
+   records why under `features.removed`. **It was also a BUILD.md Phase 6
+   deliverable** ("breach-depth features added after the base model
+   exists"), which is now **void rather than pending**: the feature cannot
+   exist under a touch entry. Worth an ADR note so nobody re-adds a
+   look-ahead feature to satisfy a checklist.
+
+**Three loose ends left by session 27**, none blocking:
+
+- **~~`handlers.predict(ticker, as_of)` cannot name a side~~ -- FIXED
+  2026-09-25.** Optional `side` argument (handler and MCP tool), filtered
+  through the linked event, and the result now carries `side`. Verified on
+  the workstation copy: PCG on 2026-08-28 holds a long and a short; with no
+  side the handler returned the short silently, and each filter now
+  returns its own row. Original text: `predictions`
+  keys on `event_id`, because a name can fire a long and a short on one day
+  and `p_touch` is directional. The handler takes a ticker and a date, which
+  does not identify which, and returns the newest by `(as_of DESC, id DESC)`
+  -- deterministic, not correct. Either add an optional `side` argument or
+  return both. The screener is unaffected: it joins on the event.
+- **~~`clear_predictions` does not clear serving~~ -- FIXED 2026-09-25.**
+  `cscan predict --clear` now clears both stores, running every check on
+  both before deleting from either. It refuses when serving holds Pi-born
+  predictions research has not adopted (the only copy), whatever
+  `drop_outcomes` says. Checked read-only that night: all 540 Pi-born
+  live-generation predictions on serving were already on research.
+  Original text: The foreign-key half was
+  fixed 2026-09-08: it now refuses when predictions have resolved outcomes
+  and names how many, instead of raising a raw `ForeignKeyViolation` the
+  CLI swallowed. `drop_outcomes=True` is the deliberate override. **The
+  serving half is still open**: `sync` copies `predictions` keyed on `id`,
+  so clearing research and re-running produces new ids for the same event
+  and the unique index on the serving side rejects them. Either clear both
+  or teach `sync` to delete-then-copy for this table.
+
+- **~~`cscan predict` is not in `nightly`, deliberately~~ -- REVERSED by the
+  session-29 plan.** It has to be, and so does the poller: the `Inference`
+  column is specified to be populated on load, which means both jobs score
+  their own rows. What made it a workstation job was the 2 GB torch wheel
+  and a 12-minute refit -- both of which the numpy weight export (item 1)
+  removes. `nightly` will load a 1.1 MB artifact and do a forward pass, not
+  fit anything.
+
+- **~~Watch-universe rows never get a prediction~~ -- SHIPPED as ADR 183, verified 2026-09-27.** `in_watch` rows are scored with `cosmetic = true`, and the modal replaces the normal caveat with "Reference only. This name is outside the trade universe." (`web/lib/format.ts`). Original text: Watch-universe rows never get a prediction, and that is no longer
+  what is wanted.** `build_serving_frame` filters `in_trade`, so watch rows
+  carry no `p_touch`. The session-29 plan wants them scored for display:
+  they are already fully backtested -- AAPL sits in the watch universe with
+  a real -4.27% on 2026-08-31 -- and ADR 122 withholds them from
+  *statistics*, not from the page. **Scoring them is still extrapolation**:
+  the model trains on `in_trade` only, and a name below its SMA200 is a
+  different population. So the number is displayable but must be marked as
+  out-of-population, not presented as equivalent.
+
+- **~~`p_touch_2/5/10` are written but only `p_touch_3` is displayed~~ --
+  addressed by the session-29 modal.** All six fields plus the quantile
+  fan, the interval, `n_eff` and the gate tier go in the modal; the grid
+  cell is a button with no number, which is what stops a reader
+  eyeball-ranking a column the breadth gate says is not rankable.
+
+- **The signal times the market; it does not select stocks.**
+  Cross-sectional demeaning collapses SNR from 0.100 to **0.024** and the
+  ceiling from +0.281% to +0.003%, because the signal *is* the shared
+  market move. **It cannot be run market-neutral.**
+- **Relative weakness is momentum, not reversion.** A name doing much worse
+  than its sector has `net_ret` **−0.165%**; one holding up has **+0.166%**,
+  monotone across quintiles. "Everyone is down but this one is down more"
+  is a reason to avoid, not to buy.
+- **The short book loses money**: `net_ret` −0.175% over 101,153 short
+  events against +0.233% over 62,271 longs, with stops firing at the same
+  rate (0.219 vs 0.215) but targets at half (0.116 vs 0.198). A strategy
+  question, measurable independently of any model.
+  **MEASURED 2026-09-29: it loses to market drift, not to its signal.**
+  On 91,413 exited in-trade touch shorts (live generation), the S&P rose
+  0.315% on average across each hold; strip that out with a beta-1 hedge
+  and the short book earns **+0.168%** [+0.117, +0.218], day-clustered.
+  93% of shorts fire with the S&P above its 200-day. `bear_close_above_upper`
+  alone makes **+0.471%** net; `bb_upper_touch` loses 0.260%. Costs match
+  the long side. Options A-D for the owner are in DECISIONS.md Open items;
+  every one but D moves `config_hash`. RESULTS 2026-09-29.
+  **DECIDED 2026-09-30, owner: D. Shorts stay as they are and the drift is
+  documented.** The owner's question was whether a better sell time would
+  rescue them. Swept 2026-09-30 over 180 exits on the stored paths: the
+  best is break-even (−0.010%, 1 ATR stop, 1 day), every extra day held
+  costs about 0.03%, and `bear_close_above_upper` is the only short entry
+  that wins under any exit. So the exit is not the problem; the entries
+  are. **The same sweep says longs are sold too early**: 10 days with no
+  target makes +0.65% a trade against +0.22% now, and the pre-2019 choice
+  holds from 2019 on. **Measured 2026-10-01 with two real backtest arms,
+  and the reading was too strong:** longs earn 0.070% per day held under
+  the current exit and under both 10-day arms, so the larger return per
+  trade is only more days in the trade. DECISIONS.md Open items, lean:
+  leave the exit alone. RESULTS 2026-09-30,
+  `scripts/hist/exit-sweep-2026-09-30/`.
+
+### Deferred by the 2026-09-04 pivot
+
+**Both entries here shipped and are deleted.** The dispersion model
+reached the site as `p_touch` (ADR 174), and the calibration caveat is
+`core.calibration.MODEL_CAVEAT`, written into every `predictions` row
+and rendered on the screener. The coverage-decay figures it carried
+(2024 0.0182, 2025 0.0311, 2026 0.0480) live on in that constant.
+
+- **~~Re-measure the ADR 170 baseline under the seeding fix~~ -- DONE 2026-09-27.** Fixed splits, seeded, six heads: 24/30 coverage (peak 9/10, terminal 5/10, trough 10/10), beats constant 28/30, +8.351%, identical across two runs. Recorded in `model_spec_adr170.json` under `remeasured_2026_09_27`.
+
 ### A serial `n_eff` — **DONE 2026-11-18, ADR 209**
 
 **Built.** `cell_stats` counts every fire and takes its interval from a
@@ -2569,7 +2576,6 @@ holdout, which reads holdout bars before the evaluation, or the validate
 factor carried forward with a stated reason. Pick one, record it in an
 ADR, then lift the refusal. Moves no `config_hash`.
 
-## Closed, refuted or answered — do not reopen
 
 ## LEFT AS IS 2026-11-03 (owner): quarter-end signals read that day's close for membership
 
