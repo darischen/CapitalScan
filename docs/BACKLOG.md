@@ -201,7 +201,17 @@ Retiring only stops the fetches and keeps them out of future quarters.
 next weekly finalize recomputes it. Research logged the 426 deleted events
 in `events_deleted`; serving's were deleted directly.
 
-### INFO is a Harbor ETF, not IHS Markit (found 2026-12-15)
+### ~~INFO is a Harbor ETF, not IHS Markit~~ RETIRED 2026-12-16, rows deleted (owner)
+
+Retired like NFX: inactive, `delisted_on`, `first_bar` and `last_bar` NULL,
+every row deleted on all three stores. On `wivie`: 2,718 bars, 546
+indicators, 981 `bars_5m`, 2,394 events (all generations, none referenced),
+15 universe rows, 2 corporate actions. The workstation, on its 12-11
+copy: 2,701 bars, 544 indicators, 2,392 events. The Pi: 546 bars, 546
+indicators, 1,198 events, 22 universe rows. Backups in
+`~/backups/retire-info-2026-12-16/` on `wivie` and the Pi and
+`C:\Users\daris\backups\retire-info-2026-12-16\` on the workstation. The
+finding as recorded:
 
 The listing check's first live run named it: Yahoo's INFO is the Harbor
 PanAgora Dynamic Large Cap Core ETF (NYSE). IHS Markit, the S&P 500 member
@@ -210,8 +220,7 @@ never stored. Every INFO row on `wivie` is the ETF: 546 daily and 2,172
 hourly bars from 2024-10-10, 1,258 live-generation events (2024: 80, 2025:
 648, 2026: 530), `in_train` in the eight quarters 2024-12-31 to 2026-09-30,
 no predictions. Active, no CIK, no `delisted_on`. The NFX case with a
-longer tail. **Owner decision:** retire it and delete the rows, as for NFX
-and CSRA's ETF, or retire it and keep them, as for SBNY and GJS.
+longer tail. The owner chose deletion: the rows were the wrong security.
 
 ### ~~A reused symbol stays active~~ BUILT 2026-12-15: the nightly listing check
 
