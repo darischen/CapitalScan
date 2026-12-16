@@ -2892,7 +2892,9 @@ wrote a one-byte seams file, fixed the same day.
 
 **What runs.** A `bars_5m` step in every nightly chain, after `bars_hourly`,
 on a trading day. It fetches Yahoo's 5-minute bars for every active ticker
-into `bars_5m` on `wivie`, the only copy. Yahoo keeps 60 days and no
+into `bars_5m` on `wivie`, the only copy, **for the session before the last
+closed one** (since 2026-12-16): the 13:15 PT chain fetches the previous
+session, whose volume Yahoo has settled. Yahoo keeps 60 days and no
 longer, so a session missed for that long is gone. Each run writes one
 `runs` row (`job = 'bars_5m'`). Its `notes` say either `skipped: all N
 ticker(s) hold <session> through 15:55 ET`, which is what the 19:00 and
@@ -2952,6 +2954,45 @@ PST, before the migration's first nightly):
   EMBJ, SNDK, CBSH, SITM) settled on a factor.
 - `^VIX` carries 25 bars on Thanksgiving, 2026-11-26: Cboe computes it
   while the stock market is shut. The one date not in `trading_days`.
+
+**Provisional volume in the first two nightly sessions (2026-12-14 and
+12-15, repaired 2026-12-16).** Until the fix, the 13:15 chain fetched each
+session 24 minutes after its close, before Yahoo's volume was final. 27,122
+of 220,574 bars carried inflated volume, the two sessions' totals 25.6%
+and 26.6% high, NVDA's 1.29B and 1.98B shares against 306M and 255M.
+Prices matched to the stored precision. Found by comparing each session's
+5-minute volume with its daily bar: on settled sessions 1.3% to 4.5% of
+tickers sum past 1.2x, on these two 28.5% and 28.7%. Yahoo served the
+corrected bars 12.5 hours after the close. ADR 218, amended.
+
+The repair, 01:50 PST under the lock: a CSV of the 220,582 rows to
+`~/backups/bars5m-provisional-2026-12-16/` on `wivie` (24 MB, its count
+checked against the table first), the delete, `cscan bars --5m` (4m45s,
+220,574 rows), then `VACUUM (PARALLEL 0, ANALYZE) bars_5m`. GJS, retired
+12-14 with its data kept, needed `cscan bars --5m --tickers GJS`: 7 of its
+8 rows came back. Yahoo no longer serves the eighth (12-14 09:45, zero
+volume), so it lives in the backup only. After the repair, AAPL, MSFT,
+NVDA, SPY and TSLA matched a fresh Yahoo read bar for bar, and 3.4% of
+tickers summed past 1.2x on both sessions.
+
+**The check, any time:**
+
+```sql
+WITH m AS (SELECT ticker, (ts AT TIME ZONE 'America/New_York')::date AS d, sum(volume) AS v5
+           FROM bars_5m WHERE ts >= now() - interval '10 days' GROUP BY 1, 2)
+SELECT m.d, count(*) AS tickers,
+       round(avg((m.v5 > 1.2 * b.volume)::int)::numeric, 3) AS share_over_120pct
+FROM m JOIN bars b ON b.ticker = m.ticker AND b.interval = '1d'
+                  AND (b.ts AT TIME ZONE 'UTC')::date = m.d
+WHERE b.volume > 0
+GROUP BY 1 ORDER BY 1;
+```
+
+A settled session reads 0.01 to 0.05, and one near 0.3 holds provisional
+volume. **Join the daily bar on its UTC date.** `bars.ts` for a daily bar
+sits at midnight UTC, so its ET date is the day before, and an ET join
+compares each session with the wrong day. The first look at this made that
+mistake and read a broken comparison as noisy data.
 
 ## The premarket sync sat in the events prune for four hours (2026-11-23)
 
