@@ -489,6 +489,7 @@ Yahoo serves 8,013 for HUBB and FISV, from 1995, and 257 for Q, from
 2025-10-27. Why the first backfill missed them is not known. `cscan
 add-ticker HUBB,FISV,Q` rebuilt them on `wivie` (OPERATIONS.md). Q stays
 without indicators until it reaches 280 sessions, about 2026-12-07.
+(Checked 2026-12-16: Q has SMA200 rows from early December and 14 events.)
 The incremental sync would have shipped their events and kept serving's
 three months of chart, because it shipped whole histories only for
 tickers serving held no rows for. It now also ships a ticker whose first
@@ -591,7 +592,7 @@ writer deletes" is incomplete: ADR 150's sweep deletes a session's
 unreconciled poller rows (`cli.py`), and `db_io` deletes the events on
 dates whose bars are purged.
 
-### Ten tickers stopped trading and stayed active (found 2026-11-08, retired 2026-11-17)
+### ~~Ten tickers stopped trading and stayed active~~ RETIRED 2026-11-17 (found 2026-11-08)
 
 EA, LBRDK, LBRDA, AVB, LEG, CRNX, APGE, QRVO, WBD and ACA stopped trading
 between 2026-08-04 and 10-22, and Yahoo agreed on each. None is in the S&P
@@ -2492,7 +2493,7 @@ from a single date to a quarter, because `k_bar = mean(cofire_count)`
 counts every ticker in the generation firing that signal type that day
 (~170) where a cell's own events share a date with ~4-7. Shipped
 suppression: 40/64 train and 64/64 validate cell-targets; robust: 0-3.
-**Owner decision open in DECISIONS:** whether to adopt ADR 166 (a migration
+**Owner decision open in DECISIONS (closed 2026-11-18 by ADR 209, above):** whether to adopt ADR 166 (a migration
 touching `cell_stats`, the handlers and serving views) and re-test ADR
 112's correction on the new intervals. The cheap prerequisite below was
 already done on 2026-09-02 (RESULTS, "Cluster size is real and almost
