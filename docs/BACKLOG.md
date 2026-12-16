@@ -67,8 +67,10 @@ pull to "keep it in sync" is the mistake.
 **Built** in PR #216 and backfilled on `wivie` the same morning: 4,474,645
 bars for 1,440 tickers over 41 sessions, 2026-10-15 to 2026-12-11, in
 24m47s, 672 MB with its index (OPERATIONS, TIMINGS). The nightly's
-`bars_5m` step takes it from here. Its first fetch is the 2026-12-14
-13:15 PT chain.
+`bars_5m` step takes it from here. **Its first fetches, measured:**
+5m02s for 110,266 bars on 2026-12-14 and 4m55s for 110,362 on 12-15
+(13:15 PT chains), 1,434 tickers a session. The premarket chain tops up
+a handful of late bars in about 26 seconds.
 
 **Why now.** Yahoo serves 5-minute bars for the last 60 days and no
 longer, so every session not captured within 60 days is gone for good. The
@@ -168,25 +170,68 @@ ex-date afterwards. **The owner left both as they are (2026-12-09):** the
 stored rows are correct, and the monthly audit lists them under "Yahoo's
 side". If either leaves that list, it was re-fetched onto Yahoo's scale.
 
-### `bars` holds two companies under CSRA (found 2026-12-08)
+### ~~Nine tickers stopped trading, were reused or traded OTC~~ RETIRED 2026-12-15 (owner)
 
-CSRA Inc. traded 2015-11-16 to 2018-04-03, when General Dynamics bought it.
-From 2026-08-12 the nightly has stored a different security under the same
-symbol: about $25, on 100 to 74,700 shares a day. `tickers` has it active
-with no `delisted_on`, so the reused-symbol guard (the FB and PCLN case) did
-not apply, and the 200-day indicators bridge an eight-year gap between the
-two. Yahoo's CSRA starts 2026-08-12. Owner decision: retire the old history
-or the new listing.
+Retired by hand on all three stores, the 2026-11-17 way: `is_active =
+false`, `delisted_on` the last real session, `last_bar` each store's own
+newest daily bar. Every deleted row was saved first to
+`~/backups/retire-2026-12-15/` on `wivie` and the Pi and
+`C:\Users\daris\backups\retire-2026-12-15\` on the workstation. No row
+was referenced by the forward log, a prediction, a signal report, an order
+intent or a live quote.
 
-### AES, TECH, VAL and BNT stopped trading and are still active (found 2026-12-08)
+| ticker | `delisted_on` | what happened |
+|---|---|---|
+| AES | 2026-12-01 | acquired; the 12-01 bar (15.04, 74,496,917 shares) repeated on 12-03 and 12-04, deleted with their indicators, 2 hourly bars, 1 five-minute bar and 9 events that fired or entered on them |
+| TECH | 2026-12-01 | acquired |
+| VAL | 2026-11-30 | acquired; the stale report named it on 12-15 |
+| BNT | 2026-12-02 | stopped trading |
+| OGN | 2026-12-10 | stopped trading |
+| CSRA | 2018-04-03 | CSRA Inc. (General Dynamics bought it) keeps its history and its 2018 universe rows. From 2026-08-12 the symbol was the Cohen & Steers Real Assets Active ETF: 88 daily and 226 hourly bars, 146 five-minute bars, 417 events, the 2026-09-30 universe row and a dividend deleted |
+| NFX | none | Newfield's history was never stored. Every row was the Corgi NFLX 2x Daily ETF, from 2026-07-07: 113 daily, 144 hourly and 44 five-minute bars deleted, `first_bar` and `last_bar` cleared |
+| SBNY | 2026-12-14 | OTC Pink, $0.08 to $0.25. **Data kept** |
+| GJS | 2026-12-14 | a Goldman Sachs STRATS trust, about $23,700 a day. **Data kept** |
 
-Their last bars are 12-04, 12-01, 11-30 and 12-02, and Yahoo now serves one
-or two rows for each, the same sign as the ten retired on 2026-11-17. AES's
-12-01 bar (15.04, 74,496,917 shares) repeats on 12-03 and 12-04 with the
-same volume, and the 12-08 nightly rewrote the 12-04 copy. The stale-ticker
-report names them after 10 sessions, about 12-15 to 12-18. Retire by hand
-then, as in "Ten tickers stopped trading and stayed active" below, and drop
-AES's two repeated bars.
+**SBNY and GJS keep every row** (owner): their 1,935 and 6,628 events stay
+in the training statistics, so no measured number moves. Removing them would
+need an ADR saying the study holds operating companies plus `ETF_TICKERS`.
+Retiring only stops the fetches and keeps them out of future quarters.
+
+`event_cofire` still counts the deleted events on their dates until the
+next weekly finalize recomputes it. Research logged the 426 deleted events
+in `events_deleted`; serving's were deleted directly.
+
+### INFO is a Harbor ETF, not IHS Markit (found 2026-12-15)
+
+The listing check's first live run named it: Yahoo's INFO is the Harbor
+PanAgora Dynamic Large Cap Core ETF (NYSE). IHS Markit, the S&P 500 member
+the symbol came from, merged into S&P Global in 2022, and its history was
+never stored. Every INFO row on `wivie` is the ETF: 546 daily and 2,172
+hourly bars from 2024-10-10, 1,258 live-generation events (2024: 80, 2025:
+648, 2026: 530), `in_train` in the eight quarters 2024-12-31 to 2026-09-30,
+no predictions. Active, no CIK, no `delisted_on`. The NFX case with a
+longer tail. **Owner decision:** retire it and delete the rows, as for NFX
+and CSRA's ETF, or retire it and keep them, as for SBNY and GJS.
+
+### ~~A reused symbol stays active~~ BUILT 2026-12-15: the nightly listing check
+
+CSRA and NFX were ETFs for months under symbols the study holds as
+companies, and SBNY traded OTC. Their bars never stopped, so the stale
+report could not see them. After the stale report, every nightly asks
+Yahoo's batch quote what each active ticker is, about 15 requests and 35
+seconds for 1,432 tickers, and reports three kinds of finding: `type`
+(Yahoo's `quoteType` is not `EQUITY` outside `ETF_TICKERS`, or not `ETF`
+or `INDEX` inside it), `otc` (an over-the-counter venue code) and
+`no_quote` (MSGS today). One `runs` row (`job = 'listing_check'`), one
+`listing_check:` log line per finding. A report, never an action, and a
+failure never fails the nightly. Under 90% of tickers answered fails the
+run as a degraded vendor day instead of reporting absences. Logic in
+`core/listing_check.py`, thresholds in `ListingCheckParams`, IO in
+`jobs/listing_check.py`. What to do when it fires: OPERATIONS.md, "When the
+nightly reports a listing finding".
+
+Not caught by it: GJS, a trust Yahoo lists as `EQUITY` on NYSE. A name or
+CIK rule would be needed for that, and one case does not justify it.
 
 ### `hourly_split_repair` cannot fix a day that mixes two scales (found 2026-12-08)
 
@@ -217,19 +262,21 @@ the repair) found 0 findings across 1,462 tickers, with EMBJ, LBRDA and
 AVB's 08-14 row under Yahoo's side. The timer's first run is
 2027-01-03 03:00 PT.
 
-### Check the 2026-12-05 weekly against ADR 211 (due 2026-12-05)
+### ~~Check the 2026-12-05 weekly against ADR 211~~ PASSED 2026-12-06
+
+Finalize wrote `cofire_count` on 6,080,143 rows and restamped 0 events. The
+deciding sync, Sunday 2026-12-06 13:15 PT, took 13m53s, and every one of
+research's 33,041 `event_cofire` rows matched serving. The nine extra
+serving rows it found led to ADR 215. The sync after the 2026-12-12 weekly
+took 5m11s (2026-12-13 13:32 PT), and every sync since has taken 3m59s to
+4m03s. Original entry:
 
 The first weekly since `event_cofire` shipped. In the weekly journal
 (`journalctl -u capitalscan-weekly --since 2026-12-05`) read
 `weekly: finalize — cofire_count written on N rows`, then the next
 nightly's `sync` row in `runs`. Pass: the sync takes minutes (3.5 to 12
 is normal) whatever N is, because a moved count no longer restamps an
-event. Fail: a sync over 30 minutes after a large N means rows are still
-re-shipping for the count alone; check `events_stamp_modified_at` on
-research for the `probe.cofire_count := OLD.cofire_count` line and
-`sync._skip_compare("events")`. Also check that `event_cofire` on serving
-has a row count matching research for `f183b0f5209a4677`.
-
+event.
 ### ~~Poller predictions adopted unlinked stay unlinked~~ DECIDED 2026-12-02 (ADR 213)
 
 489 live-generation predictions the Pi wrote are permanently unlinked:

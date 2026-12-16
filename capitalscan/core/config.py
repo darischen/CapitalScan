@@ -1062,6 +1062,50 @@ DEFAULT_STALE_TICKERS = StaleTickerParams()
 
 
 @dataclass(frozen=True)
+class ListingCheckParams:
+    """The nightly's listing check: what Yahoo says each active ticker is.
+
+    Not a field of `Config`, same rationale as `StaleTickerParams`: it
+    decides what the nightly reports, never what it computes, so it must
+    not move `config_hash`.
+
+    Found 2026-12-13: CSRA (CSRA Inc., delisted 2018) had been an NYSE Arca
+    ETF since 2026-08-12 and NFX (Newfield, acquired 2019) a 2x Netflix ETF
+    since 2026-07-07, both still active, both fetched every night. SBNY
+    traded on OTC Pink. Yahoo's batch quote names all three in one field.
+
+    **`company_quote_types`.** Yahoo `quoteType` values an operating
+    company carries. Anything else on a ticker outside `ETF_TICKERS` is a
+    finding.
+
+    **`fund_quote_types`.** Values a ticker in `ETF_TICKERS` may carry:
+    `ETF` for the funds, `INDEX` for `^GSPC` and the other caret symbols.
+
+    **`otc_exchanges`.** Yahoo `exchange` codes for the over-the-counter
+    tiers: Pink, OTCQB, OTCQX, the Bulletin Board and the Expert Market.
+    The study covers listed equities, so an OTC quote is a finding
+    whatever the type.
+
+    **`min_answered`.** The share of active tickers Yahoo must answer, or
+    the run fails as a degraded vendor day rather than reporting every
+    unanswered symbol as `no_quote`. A probe of 20 symbols on 2026-12-15,
+    three of them retired or broken on purpose, got 17 back.
+
+    **`notes_limit`.** How many findings the `runs.notes` line names before
+    it says "+N more". The log names every one.
+    """
+
+    min_answered: float = 0.9
+    company_quote_types: tuple[str, ...] = ("EQUITY",)
+    fund_quote_types: tuple[str, ...] = ("ETF", "INDEX")
+    otc_exchanges: tuple[str, ...] = ("PNK", "OQB", "OQX", "OBB", "OEM")
+    notes_limit: int = 10
+
+
+DEFAULT_LISTING_CHECK = ListingCheckParams()
+
+
+@dataclass(frozen=True)
 class VendorAuditParams:
     """The monthly comparison of stored daily closes with Yahoo's (ADR 216).
 

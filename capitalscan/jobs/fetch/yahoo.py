@@ -898,6 +898,47 @@ def fetch_quotes(tickers: list[str], *, now: pd.Timestamp | None = None) -> pd.D
     return pd.DataFrame(rows, columns=_QUOTE_COLUMNS)
 
 
+_LISTING_COLUMNS = ["ticker", "quote_type", "exchange", "name"]
+
+
+@rate_limited(per_sec=RATE_LIMIT_PER_SEC)
+@with_retry
+def _download_quotes_paced(symbols: list[str]) -> dict:
+    """`_download_quotes` with the limiter on each request, not on the call:
+    the listing check sends ~15 batches in one call, where `fetch_quotes`'s
+    decorator would pace only the first."""
+    return _download_quotes(symbols)
+
+
+def fetch_listings(tickers: list[str]) -> pd.DataFrame:
+    """What Yahoo says each symbol is: `quoteType`, venue `exchange`, name.
+
+    The nightly listing check (`jobs.listing_check`). One batch quote per
+    `QUOTE_BATCH_SIZE` symbols, ~15 requests for the whole universe, where
+    the chart endpoint's `history_metadata` would cost one per symbol.
+
+    Never cached: the point is to see a symbol change hands, and a cached
+    answer would hide that until the entry expired. A symbol Yahoo does not
+    answer is absent from the frame; the caller decides what absence means.
+    """
+    rows = []
+    for batch in _split_batches(tickers, QUOTE_BATCH_SIZE):
+        payload = _download_quotes_paced(batch)
+        for quote in (payload.get("quoteResponse") or {}).get("result") or []:
+            symbol = quote.get("symbol")
+            if not symbol:
+                continue
+            rows.append(
+                {
+                    "ticker": str(symbol),
+                    "quote_type": quote.get("quoteType"),
+                    "exchange": quote.get("exchange"),
+                    "name": quote.get("longName") or quote.get("shortName"),
+                }
+            )
+    return pd.DataFrame(rows, columns=_LISTING_COLUMNS)
+
+
 _SHARES_FULL_COLUMNS = ["ticker", "filed_on", "shares"]
 
 

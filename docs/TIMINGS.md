@@ -1007,11 +1007,18 @@ key: about 109,000 rows and 17 MB a session, so about 4.3 GB a year.
 **A run with nothing new to fetch: 26.5 s**, the same morning, for the ten
 tickers still incomplete (OPERATIONS), with the other 1,431 skipped.
 
-**The nightly's daily fetch is not measured yet.** Its first is the
-2026-12-14 13:15 PT chain. One session for 200 tickers took 24.4 s from the
-workstation (0.12 s a ticker), so expect about 3 minutes of fetching for
-the universe plus the write of ~109,000 rows. The 19:00 and 05:30 chains
-skip it.
+**The nightly's daily fetch, measured** (`runs`, 13:15 PT chains): **5m02s**
+for 110,266 rows on 2026-12-14 and **4m55s** for 110,362 on 12-15, 1,434
+tickers a session, against the 3 minutes estimated from 200 tickers on the
+workstation. The premarket chain tops up the few late bars in 25 to 28 s.
+The 19:00 chain skips it.
+
+## The nightly listing check (2026-12-15)
+
+**35 s for 1,432 active tickers**, measured from the workstation the day it
+was built: 15 batch quote requests paced at `RATE_LIMIT_PER_SEC` (0.5), so
+the limiter is nearly all of it. Expect about the same on `wivie`, where
+the network is the same.
 
 ## `cscan backup` (ADR 206)
 

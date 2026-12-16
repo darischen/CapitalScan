@@ -3965,6 +3965,17 @@ def nightly(
         run_stale_ticker_report(engine, end, echo=console.print)
     except Exception as exc:  # noqa: BLE001 - informational; the chain does not depend on it
         console.print(f"[yellow]warn[/yellow] stale-ticker report skipped: {exc}")
+    # **Report active tickers Yahoo lists as something else** (2026-12-15).
+    # CSRA and NFX had been reused by ETFs for months and SBNY traded OTC;
+    # their bars never stopped, so the stale report above could not see it
+    # (BACKLOG "A reused symbol stays active"). About 15 batch quote
+    # requests. Same contract: a report, never an action, never fatal.
+    try:
+        from capitalscan.jobs.listing_check import run_listing_check
+
+        run_listing_check(engine, echo=console.print)
+    except Exception as exc:  # noqa: BLE001 - informational; the chain does not depend on it
+        console.print(f"[yellow]warn[/yellow] listing check skipped: {exc}")
     compute.run_indicators(
         derived, start, end, params=config.indicators, max_workers=1, engine=engine
     )

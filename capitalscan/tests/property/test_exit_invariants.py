@@ -217,10 +217,17 @@ def test_mfe_is_never_below_the_realized_return(scenario):
 # ---------------------------------------------------------------------------
 
 
+# `assume` keeps only STOP exits, a minority of scenarios, so the filter
+# health check failed about one run in six (CI, 2026-12-16: 6 kept, 50
+# filtered). Suppressing it changes no assertion: Hypothesis keeps drawing
+# until it has its examples, and the two pinned cases always run.
+STOP_SETTINGS = settings(suppress_health_check=[HealthCheck.too_slow, HealthCheck.filter_too_much])
+
+
 @given(scenarios())
 @example(GAP_SUB_TICK)
 @example(INTRADAY_SUB_TICK)
-@SETTINGS
+@STOP_SETTINGS
 def test_stop_exits_land_at_or_beyond_the_stop_level(scenario):
     entry, side, _, cfg, atr, r = _resolve(scenario)
     assume(r.reason is ExitReason.STOP)
