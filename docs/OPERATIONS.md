@@ -2492,6 +2492,32 @@ placeholder, and delete the placeholder with its indicator row and any
 unreferenced `next_open` event that entered on it. Done for ROKU and KVUE on
 2026-11-28 (BACKLOG).
 
+## When the nightly reports a listing finding (since 2026-12-15)
+
+**`listing_check:` lines in the nightly log, or a `runs` row with `job =
+'listing_check'` whose count is not 0, mean Yahoo lists an active ticker
+as something the study does not assume it is.** Nothing changes on its
+own. By kind:
+
+- **`type`, an ETF outside `ETF_TICKERS`.** Check whether the stored
+  history is the company or the fund: the first daily bar after a long gap,
+  or a `first_bar` long after the company's delisting, marks the switch.
+  CSRA (company history to 2018, ETF from 2026-08-12) kept the company and
+  lost the ETF's rows; NFX and INFO stored only the fund. If the fund
+  belongs in the study instead, add it to both lists (ADR 147, ADR 154).
+- **`type`, a listed fund Yahoo calls `EQUITY`.** The fund list is wrong or
+  the symbol changed hands. Check before editing either list.
+- **`otc`.** The company left its exchange: SBNY after its 2023 failure.
+  Retire it (the 2026-12-15 retirement kept SBNY's rows, by owner choice).
+- **`no_quote`.** Yahoo has no current quote for the symbol. MSGS on
+  2026-12-15 still had daily bars and no intraday data since its 2026-10-27
+  split. Check the daily bars before acting; a quote gap alone retires
+  nothing.
+
+Retire by hand as in "When the nightly reports a stale ticker" above, saving
+every deleted row first. A run that fails with `VendorDegraded` means Yahoo
+answered under 90% of the symbols that night; the next chain retries.
+
 ## Dead tuples reclaimed with `VACUUM FULL` (2026-11-18)
 
 **Why.** Five writers rewrote unchanged `events` rows on every run (fixed in
