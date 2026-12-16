@@ -276,7 +276,8 @@ with a fifth promotion check and a kill criterion of its own fixed in advance.
 | 215 | Research records every event delete, and the sync prunes emptied slots from that record | **Decided 2026-12-06 (owner).** Amends ADR 137's prune paragraph without loosening it. A statement-level `AFTER DELETE` trigger on `events` writes the slot key and type of each deleted live-generation `next_open`/`touch` row to `events_deleted`; `prune_serving` reads it on the same line as `modified_at`, and a slot research holds no type in loses every serving row the existing guards allow. 36,621 serving-only rows on 2026-12-06, in 36,300 emptied slots and 317 changed ones, are recorded once by a reviewed one-shot. Migration `c7e4a2d91b58`. No `config_hash` move |
 | 216 | A monthly audit compares every stored daily close with Yahoo's, and reports only | **Decided 2026-12-09 (owner).** `cscan vendor-audit`, the first Sunday of each month at 03:00 PT on `wivie`, under the nightly lock. Where Yahoo has rows: spans named by the splits after them, flagged when the stored rows lack a split and listed when Yahoo does (EMBJ, LBRDA). Where it has none: one-day steps the size of a later split (MSGS, AVB). A report, a `runs` row and a notification; never a `bars` write. No migration. No `config_hash` move |
 | 217 | The workstation copies `wivie`'s research database once a week, unattended, after the weekly | **Decided 2026-12-13 (owner).** Task Scheduler on the workstation starts `cscan ws-refresh run` at logon and every two hours; a run starts once the week's weekly finishes (36 h grace), at most once a week. Nine steps, each resumable after a kill; a run from an earlier week starts over unless it reached the swap. Dump under `wivie`'s nightly lock in one snapshot with exact counts, zstd, `bars_5m` rows excluded. An old copy holding data `wivie` lacks is kept as `capitalscan_pre_refresh_<date>` with an attention file and a headless read-only Claude Code review; `cscan ws-refresh resolve` drops it. No migration. No `config_hash` move |
-| 218 | Yahoo's 5-minute bars are captured nightly into their own table, on `wivie` only | **Decided 2026-12-13 (owner).** Yahoo serves 5-minute bars for 60 days and no longer. `bars_5m` holds every active ticker's regular-session bars, 09:30 to 15:55 ET, about 112,000 rows a session, fetched by a `bars_5m` step after `bars_hourly`, which skips once the table holds the closed session's last bar, and by `cscan bars --5m`. A ticker with none gets Yahoo's whole 59 days. Prices are kept on the fetch day's scale with `fetched_on`, volume as traded, and `core.bars_5m.to_current_scale` applies later splits. Never synced, never backed up, and dumped without its rows to the workstation. The single copy is accepted. Migration `223e1aa23b0f`. No `config_hash` move |
+| 218 | Yahoo's 5-minute bars are captured nightly into their own table, on `wivie` only | **Decided 2026-12-13 (owner).** Yahoo serves 5-minute bars for 60 days and no longer. `bars_5m` holds every active ticker's regular-session bars, 09:30 to 15:55 ET, about 112,000 rows a session, fetched by a `bars_5m` step after `bars_hourly`, which skips once the table holds the closed session's last bar, and by `cscan bars --5m`. A ticker with none gets Yahoo's whole 59 days. Prices are kept on the fetch day's scale with `fetched_on`, volume as traded, and `core.bars_5m.to_current_scale` applies later splits. Never synced, never backed up, and dumped without its rows to the workstation. The single copy is accepted. **Amended 2026-12-16 (owner):** the step captures the session before the last closed one, about 24 h after its close, because Yahoo's same-day 5-minute volume is provisional (NVDA 12-15: 1.98B shares stored, 255M settled). Migration `223e1aa23b0f`. No `config_hash` move |
+| 219 | Research and serving stay on the regular session while the overnight session stays small | **Provisional, decided 2026-12-16 (owner).** The 23/5 overnight session (21:00 to 04:00 ET, live 2026-12-06) traded about 0.9% of NMS share volume in August 2026. Every bar, quote and calendar stays on 09:30 to 16:00 ET, and no path reads overnight prints: stored daily highs and lows match the 5-minute session within $0.05 before and after the launch. Revisit at 5% overnight volume, overnight prints in Yahoo's daily or `regularMarket*` fields, a shift in opening gaps, or a longer `NYSE` calendar session. No code change. No migration. No `config_hash` move |
 
 ---
 
@@ -11659,7 +11660,7 @@ Tests: `test_ws_refresh_core.py` (the plan for every week boundary, the copy's r
 
 ## 218. Yahoo's 5-minute bars are captured nightly into their own table, on `wivie` only
 
-Status: Decided 2026-12-13 (owner). Migration `223e1aa23b0f`. No `config_hash` move.
+Status: Decided 2026-12-13 (owner). Amended 2026-12-16, see the dated note at the end. Migration `223e1aa23b0f`. No `config_hash` move.
 
 **The gap.** Yahoo serves 5-minute bars for the last 60 days and no longer, so every session not captured inside the window is gone. The finest intraday series research held was hourly (730 days). The poller checks prices every 5 minutes, but `bars_live` keeps one running bar per ticker per session, overwritten each check: 27,314 rows over 78 sessions on the Pi on 2026-12-13. Offered three ways to keep intraday history (BACKLOG), the owner chose Yahoo's 5-minute bars for every ticker, held on `wivie` alone: "since wivie has a ton of space it would probably live on there as the only copy though. future research can just stream the information as needed."
 
@@ -11685,3 +11686,45 @@ Status: Decided 2026-12-13 (owner). Migration `223e1aa23b0f`. No `config_hash` m
 **What it does not do.** It reads nothing older than 59 days, so a ticker absent for longer keeps a permanent gap. A split recorded late, after a backfill fetched across its ex-date, leaves those days on Yahoo's scale. The range guard catches only a ratio near 2 or more. Mid-session gaps inside a stored session are not refetched, only a session's unfinished tail.
 
 Tests: `test_bars_5m_core.py` (the plan, the split match with the probe's ratios, validation, the current scale), `test_bars_5m_fetch.py` (the 15:55 cut, the padding, the per-ticker retry), `test_bars_5m_job.py` (the skip, the backfill, chunked writes, rejects, the nightly placement, sync and backup never naming the table, `cscan bars --5m`), `test_nightly_chain.py` (the call and its arguments).
+
+**Amended 2026-12-16 (owner): the step captures the session before the last closed one.** Point 2's "only the first after the close fetches" stored provisional volume. Fetched at 13:24 PT, 24 minutes after the close, the 12-14 and 12-15 sessions held inflated volume in 27,122 of 220,574 bars, 10 to 33 a ticker among the five checked: NVDA summed to 1.29B and 1.98B shares against 306M and 255M settled, and 28.5% of tickers summed past 1.2x their daily volume against 1.3% to 4.5% on the backfill's sessions. Prices matched to the stored precision. The same sessions read again 12.5 and 36.5 hours after their closes matched Yahoo exactly, as did every backfill session, all fetched days late. ADR 203 is the daily bars' half of the same lesson.
+
+1. `run_bars_5m` takes `end`, the last closed session, and targets the session before it in `trading_days`. So the 13:15 PT chain after the next close fetches a session, about 24 hours late and 72 over a weekend, and the 19:00 and 05:30 chains skip. No request reaches past the target session: an end of today would bring today's provisional bars in beside it. A calendar with no earlier session skips the run. `cscan bars --5m` follows the same rule.
+2. Point 5's "which only a backfill sees" no longer holds. A split whose ex-date is the fetch day now sits between a session and its fetch on the nightly too, and `split_divisors` settles it as it settles the backfill's.
+3. The 12-14 and 12-15 rows, 220,582 of them, were deleted and fetched again on 2026-12-16, with no backup kept: they held bad volume (OPERATIONS).
+
+Tests: `test_bars_5m_job.py` (the closed session waits a session, the fetch ends at the target, an empty calendar skips).
+
+## 219. Research and serving stay on the regular session while the overnight session stays small
+
+Status: Provisional. Decided 2026-12-16 (owner). No code change. No migration. No `config_hash` move. Revisit when a trigger below fires.
+
+**The change.** On Sunday 2026-12-06 Nasdaq, NYSE Arca, Cboe EDGX, MEMX and 24X moved US equities to 23 hours a day, five days a week. An overnight session runs 21:00 to 04:00 ET, Sunday night through Thursday night, after a one-hour pause at 20:00. The NYSE floor kept its hours. Overnight orders are limit-only, inside temporary 20% price bands, and a trade between 21:00 and midnight ET carries the next calendar day's trade date.
+
+**How much trades there.** About 0.9% of NMS share volume on an average trade date in August 2026, with the ten most active names taking 43.4% of it (SEC staff memo for the overnight trading roundtable). Exchange-traded products made up 61% of overnight volume in NYSE's 2025 figures, against 21% in core hours. Published studies put overnight quoted spreads at 1.4x to 2x regular hours, and retail orders paid about 3x the effective spread. The owner, 2026-12-16: "volume still kinda moves the most in between 630 AM and 1 PM PST so it might be fine to just leave out the new data", and on the 0.9%: "theres no point putting work into this right now anyway."
+
+**Decision.**
+
+1. Every stored bar and every live comparison stays on the regular session, 09:30 to 16:00 ET. Nothing fetches or stores the overnight session.
+2. No code changes. No path reads overnight prices today: hourly bars cut at 16:00 (`_shape_hourly`), 5-minute bars at 15:55 (ADR 218), live quotes read Yahoo's `regularMarket*` fields, and `trading_days` comes from the `NYSE` calendar in `pandas-market-calendars`, whose session did not change.
+3. Measured on `wivie` 2026-12-16: the stored daily high and low of AAPL, SPY and NVDA match the maximum and minimum of their 09:30 to 15:55 five-minute bars within $0.05 on every session from 2026-12-01 to 2026-12-15, before the launch and after it. Yahoo's daily bars carry no overnight prints.
+
+**Revisit when any of these holds.** The owner made this decision provisional on purpose: if overnight trading grows, a later investigation replaces it.
+
+- Overnight volume reaches 5% of consolidated share volume in a month, by the SEC's or an exchange's published figures.
+- The check in decision 3 fails: Yahoo's daily bars or `regularMarket*` fields start to include overnight prints.
+- Opening gaps after 2026-12-07 differ from those before, in size or frequency, enough to move an outcome measured from the open (`next_open`).
+- The NYSE floor extends its hours, or a `pandas-market-calendars` release lengthens the `NYSE` calendar's session. `ingest.run_calendar` sets `is_early_close` from the session's length, so a 23-hour session would change the flag on every day.
+
+**What it costs.** News released after the close now trades overnight, so more of it lands in the 09:30 open, and a band comparison sees the gap without the path inside it. Events and forward-log rows from 2026-12-07 on come from a market with an overnight session. A comparison across that date splits there.
+
+**Options weighed.**
+
+1. **Store overnight bars in a table of their own**, as ADR 218 did for 5-minute bars. Rejected for now: under 1% of volume at wider spreads, and every reader would need a session filter.
+2. **Compute indicators over all 23 hours.** Rejected: bands built on thin overnight prints would move on quotes few act on, and the stored history has no overnight session to match.
+
+Sources:
+
+- Nasdaq, "U.S. Stock Trading Now Runs 23 Hours a Day, Five Days a Week", 2026-12-07: https://www.nasdaq.com/press-release/us-stock-trading-now-runs-23-hours-day-five-days-week-2026-12-07
+- SEC staff memo, overnight trading roundtable, 2026: https://www.sec.gov/files/2026_TM_Overnight_Trading_Roundtable_Memo_090926.pdf
+- NYSE, "Night Moves: What Trades and When in the Overnight Market": https://www.nyse.com/data-insights/night-moves-what-trades-and-when-in--the-overnight-market

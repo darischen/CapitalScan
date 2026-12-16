@@ -1,6 +1,6 @@
 """`jobs.bars_5m`: the nightly 5-minute capture (ADR 218).
 
-No database and no network: a fake engine answers the two reads, the
+No database and no network: a fake engine answers the three reads, the
 fetcher is a stub, and `db_io` writes are recorded. Prices are the
 probe's shapes from 2026-12-13 (BACKLOG).
 """
@@ -20,10 +20,14 @@ from capitalscan.jobs import backup, cli, db_io, ingest, sync
 from capitalscan.jobs import bars_5m as job
 
 ET = "America/New_York"
-TODAY = date(2026, 12, 13)
+MONDAY = date(2026, 12, 14)
 FRIDAY = date(2026, 12, 11)
 THURSDAY = date(2026, 12, 10)
+# The nightly's shape since 2026-12-16: the 13:15 PT chain on Monday, with
+# Monday's session closed, captures Friday's, which Yahoo has settled.
+TODAY = MONDAY
 FLOOR = TODAY - timedelta(days=59)
+SESSION_BEFORE = {MONDAY: FRIDAY, FRIDAY: THURSDAY}
 
 
 def _et(day: date, hhmm: str) -> pd.Timestamp:
@@ -75,13 +79,16 @@ class _Conn:
         if "is_early_close" in sql:
             self.engine.sessions.append(params["d"])
             return _Result(scalar=self.engine.early)
+        if "max(d) FROM trading_days WHERE d < :d" in sql:
+            return _Result(scalar=self.engine.before.get(params["d"]))
         raise AssertionError(f"unexpected query: {sql}")
 
 
 class _Engine:
-    def __init__(self, latest: dict, early: bool = False) -> None:
+    def __init__(self, latest: dict, early: bool = False, before: dict | None = None) -> None:
         self.latest = latest
         self.early = early
+        self.before = SESSION_BEFORE if before is None else before
         self.sessions: list[date] = []
 
     def connect(self) -> _Conn:
@@ -136,7 +143,8 @@ def io(monkeypatch: pytest.MonkeyPatch) -> dict:
 
 
 def _run(engine: _Engine, fetch: _Fetch, tickers: list[str], **kw: object) -> ingest.IngestReport:
-    return job.run_bars_5m(engine, tickers, FRIDAY, TODAY, fetch=fetch, echo=lambda _: None, **kw)  # type: ignore[arg-type]
+    """`end` is the last closed session, as the nightly passes it."""
+    return job.run_bars_5m(engine, tickers, MONDAY, TODAY, fetch=fetch, echo=lambda _: None, **kw)  # type: ignore[arg-type]
 
 
 class TestPrepare:
@@ -219,7 +227,54 @@ class TestRun:
         assert report.notes == "skipped: all 2 ticker(s) hold 2026-12-11 through 15:55 ET"
         ((name, params, _),) = io["runs"]
         assert name == "bars_5m"
-        assert params == {"tickers": 2, "session": "2026-12-11", "today": "2026-12-13"}
+        assert params == {
+            "tickers": 2,
+            "end": "2026-12-14",
+            "session": "2026-12-11",
+            "today": "2026-12-14",
+        }
+
+    def test_the_closed_session_itself_waits_a_session(self, io: dict) -> None:
+        """2026-12-16: Yahoo's 5-minute volume stays provisional for hours
+        after the close. The 13:15 PT fetches of 12-14 and 12-15 stored
+        NVDA at 1.29B and 1.98B shares against 306M and 255M settled. A
+        ticker holding Friday's last bar is complete on Monday, Monday's
+        own session closed or not."""
+        engine = _Engine({"AAPL": _et(FRIDAY, "15:55")})
+        fetch = _Fetch({"AAPL": _session("AAPL", MONDAY)})
+        report = _run(engine, fetch, ["AAPL"])
+        assert fetch.calls == []
+        assert io["upserts"] == []
+        assert report.notes == "skipped: all 1 ticker(s) hold 2026-12-11 through 15:55 ET"
+
+    def test_the_fetch_ends_at_the_target_session(
+        self, io: dict, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Yahoo serves through the request's end, so an end of today
+        would bring today's provisional bars in beside the settled ones."""
+        daily_reads: list[tuple[date, date]] = []
+
+        def read_daily(engine, tickers, start, end):  # noqa: ANN001, ANN202
+            daily_reads.append((start, end))
+            return pd.DataFrame(columns=["ticker", "d", "high", "low"])
+
+        monkeypatch.setattr(ingest, "_read_daily_range", read_daily)
+        engine = _Engine({"AAPL": _et(THURSDAY, "15:55")})
+        fetch = _Fetch({"AAPL": _session("AAPL", FRIDAY)})
+        _run(engine, fetch, ["AAPL"])
+        assert fetch.calls == [(["AAPL"], FRIDAY, FRIDAY, DEFAULT_FIVE_MINUTE_BARS.batch_size)]
+        assert daily_reads == [(FRIDAY, FRIDAY)]
+        assert engine.sessions == [FRIDAY]
+
+    def test_a_calendar_with_no_earlier_session_skips(self, io: dict) -> None:
+        engine = _Engine({}, before={})
+        fetch = _Fetch({"AAPL": _session("AAPL", FRIDAY)})
+        report = _run(engine, fetch, ["AAPL"])
+        assert fetch.calls == []
+        assert io["upserts"] == []
+        assert report.notes == "skipped: trading_days holds no session before 2026-12-14"
+        ((_, params, _),) = io["runs"]
+        assert params["session"] is None
 
     def test_a_half_day_is_complete_at_1255(self, io: dict) -> None:
         engine = _Engine({"AAPL": _et(FRIDAY, "12:55")}, early=True)
@@ -231,14 +286,14 @@ class TestRun:
         engine = _Engine({})
         fetch = _Fetch({"AAPL": _session("AAPL", FRIDAY)})
         report = _run(engine, fetch, ["AAPL"])
-        assert fetch.calls == [(["AAPL"], FLOOR, TODAY, DEFAULT_FIVE_MINUTE_BARS.batch_size)]
+        assert fetch.calls == [(["AAPL"], FLOOR, FRIDAY, DEFAULT_FIVE_MINUTE_BARS.batch_size)]
         ((table, frame, keys),) = io["upserts"]
         assert (table, keys) == ("bars_5m", ["ticker", "ts"])
         assert list(frame["fetched_on"]) == [TODAY, TODAY]
         assert report.rows_written == 2
         assert report.tickers == ["AAPL"]
         assert (
-            report.notes == "2 bar(s) for 1 ticker(s), 2026-10-15 to 2026-12-11; 0 already complete"
+            report.notes == "2 bar(s) for 1 ticker(s), 2026-10-16 to 2026-12-11; 0 already complete"
         )
 
     def test_each_start_is_one_fetch_and_the_gaps_are_named(self, io: dict) -> None:
@@ -254,7 +309,7 @@ class TestRun:
         report = _run(engine, fetch, ["DONE", "AAPL", "GONE", "OLD"])
         assert [(c[0], c[1]) for c in fetch.calls] == [(["OLD"], FLOOR), (["AAPL", "GONE"], FRIDAY)]
         assert report.notes == (
-            "4 bar(s) for 2 ticker(s), 2026-10-15 to 2026-12-11; 1 already complete; "
+            "4 bar(s) for 2 ticker(s), 2026-10-16 to 2026-12-11; 1 already complete; "
             "1 with no bars: GONE; 1 with sessions past Yahoo's window: OLD"
         )
 
@@ -335,17 +390,19 @@ class TestCommand:
         monkeypatch.setattr(db_io, "get_engine", lambda: "engine")
         monkeypatch.setattr(cli, "_resolve_tickers", lambda tickers: ["AAPL"])
         monkeypatch.setattr(
-            poll, "_now_et", lambda: datetime(2026, 12, 13, 8, 0, tzinfo=ZoneInfo(ET))
+            poll, "_now_et", lambda: datetime(2026, 12, 14, 8, 0, tzinfo=ZoneInfo(ET))
         )
         monkeypatch.setattr(cli, "_nightly_end", lambda engine, now: FRIDAY)
 
-        def fake_run(engine, tickers, session, today, **kw):  # noqa: ANN001, ANN003, ANN202
-            seen.append((engine, tickers, session, today))
+        def fake_run(engine, tickers, end, today, **kw):  # noqa: ANN001, ANN003, ANN202
+            seen.append((engine, tickers, end, today))
             return ingest.IngestReport(job="bars_5m", run_id="r", rows_written=7)
 
         monkeypatch.setattr(job, "run_bars_5m", fake_run)
         result = CliRunner().invoke(cli.app, ["bars", "--5m"])
         assert result.exit_code == 0, result.output
+        # The command passes the last closed session; the job captures the
+        # one before it, so the command cannot fetch a provisional session.
         assert seen == [("engine", ["AAPL"], FRIDAY, TODAY)]
         assert "bars --5m: 7 written" in result.output
 

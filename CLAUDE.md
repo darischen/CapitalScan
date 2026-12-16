@@ -36,7 +36,7 @@ adding it to both lists instead, and builds after you merge and pull. →
 
 ## Before writing any code
 
-Read `docs/DECISIONS.md`. It holds 218 ADRs. They are decisions, not suggestions.
+Read `docs/DECISIONS.md`. It holds 219 ADRs. They are decisions, not suggestions.
 
 **An entry in `BACKLOG.md` can be older than the ADR it describes.** On
 2026-09-10 a backlog item read "ADR 179 is decided but not built" two days
@@ -493,9 +493,11 @@ are right and Yahoo's are not (owner, 2026-12-09). → `OPERATIONS.md`
 
 **`bars_5m` holds Yahoo's 5-minute bars, on `wivie` only** (since
 2026-12-13, ADR 218). Yahoo keeps 60 days of them, so the nightly's
-`bars_5m` step fetches each session after its close, every active ticker,
-about 112,000 rows a session. The 19:00 and 05:30 chains find it done and
-skip. Never synced, never backed up, restored empty on the workstation:
+`bars_5m` step fetches every active ticker, about 112,000 rows a session.
+**It fetches the session before the last closed one** (since 2026-12-16):
+Yahoo's same-day 5-minute volume is provisional, and the first two
+same-day fetches stored totals 26% high. So the 13:15 chain fetches the
+previous session, and the 19:00 and 05:30 chains find it done and skip. Never synced, never backed up, restored empty on the workstation:
 query it on `wivie`. Prices sit on the `fetched_on` scale and volume as
 traded, so read it through `core.bars_5m.to_current_scale`. → `OPERATIONS.md`
 

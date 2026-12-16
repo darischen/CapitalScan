@@ -148,6 +148,8 @@ def bars(
     if five_min:
         # `--lookback` and `--backfill` do not apply: each ticker starts
         # from its own latest stored bar, so the first run is the backfill.
+        # It stops at the session before the last closed one, as the
+        # nightly does: that session's volume has settled.
         from capitalscan.jobs import bars_5m as bars_5m_mod
         from capitalscan.jobs import db_io
         from capitalscan.jobs.poll import _now_et
@@ -3882,10 +3884,12 @@ def nightly(
         ingest.run_bars_hourly(tickers, start, end, engine=engine)
         # **Then Yahoo's 5-minute bars (ADR 218).** Yahoo keeps 60 days of
         # them, so a session not captured inside that window is gone. The
-        # step skips once `bars_5m` holds `end`'s last bar, so of the three
-        # daily chains only the first after the close fetches. Nothing
-        # downstream reads the table: a failure is reported and the chain
-        # goes on, and the next run resumes from each ticker's latest bar.
+        # step captures the session *before* `end`: Yahoo's 5-minute volume
+        # stays provisional for hours after the close (2026-12-16), so the
+        # 13:15 chain fetches the previous session and the other two chains
+        # find it held and skip. Nothing downstream reads the table: a
+        # failure is reported and the chain goes on, and the next run
+        # resumes from each ticker's latest bar.
         try:
             from capitalscan.jobs import bars_5m as bars_5m_mod
 

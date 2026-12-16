@@ -1291,8 +1291,9 @@ class FiveMinuteBarsParams:
     324,710 hourly days (p99 0.0018). The probe's widest 5-minute miss was
     SITM's 0.9962 against its daily high. A day near no factor, or near two,
     is rejected rather than guessed (invariant 4). Days with no split
-    pending are not tested: the nightly fetches on the session's own day,
-    when its daily bar may not have settled (ADR 202).
+    pending are not tested. The rule dates from when the nightly fetched
+    on the session's own day, before its daily bar had settled (ADR 202).
+    It fetches a session later since 2026-12-16, and the rule stands.
     """
 
     window_days: int = 59

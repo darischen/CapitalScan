@@ -2,9 +2,18 @@
 
 The IO half of `core.bars_5m`. Yahoo serves 5-minute bars for 60 days and
 no longer, so a session not captured inside that window is gone. The
-nightly fetches each session after its close, and a ticker with nothing
+nightly fetches each session one session later, and a ticker with nothing
 stored gets the whole window, which makes the first run the backfill and a
 new ticker's first night its own.
+
+**One session later, because Yahoo's volume settles overnight**
+(2026-12-16, ADR 218 amended). Fetched 24 minutes after the close, 12-14
+and 12-15 held inflated volume in 10 to 33 bars a ticker: NVDA's sessions
+summed to 1.29B and 1.98B shares against 306M and 255M settled, and 28.5%
+of tickers summed past 1.2x their daily volume against about 3% on settled
+sessions. Prices matched. The same sessions read again 12.5 and 36.5 hours
+after their closes matched Yahoo exactly. ADR 203 is the daily bars' half
+of the same lesson.
 
 **Research only, on `wivie`, the one copy.** `cscan sync` never ships this
 table, `cscan backup` never copies it, and the workstation refresh dumps it
@@ -21,7 +30,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import date
-from typing import Any
+from typing import Any, cast
 
 import pandas as pd
 from sqlalchemy import text
@@ -56,6 +65,9 @@ FROM unnest(CAST(:tickers AS text[])) AS t(ticker)
 
 EARLY_CLOSE_SQL = "SELECT is_early_close FROM trading_days WHERE d = :d"
 
+# The session before `end`, read as `cli._nightly_end` reads its own.
+SESSION_BEFORE_SQL = "SELECT max(d) FROM trading_days WHERE d < :d"
+
 Fetch = Callable[[list[str], date, date, int], dict[str, pd.DataFrame]]
 
 
@@ -72,6 +84,16 @@ def is_early_close(engine: Engine, session: date) -> bool:
     with engine.connect() as conn:
         flag = conn.execute(text(EARLY_CLOSE_SQL), {"d": session}).scalar_one_or_none()
     return bool(flag)
+
+
+def settled_session(engine: Engine, end: date) -> date | None:
+    """The session before `end`, the last closed one: the newest session
+    whose 5-minute volume Yahoo has settled. None when `trading_days` holds
+    no earlier day, which skips the run rather than guess: a missed night
+    costs nothing inside Yahoo's 59 days."""
+    with engine.connect() as conn:
+        found = conn.execute(text(SESSION_BEFORE_SQL), {"d": end}).scalar_one_or_none()
+    return cast(date | None, found)
 
 
 def _known_splits(actions: pd.DataFrame, today: date) -> pd.DataFrame:
@@ -157,23 +179,39 @@ def _listed(names: list[str]) -> str:
 def run_bars_5m(
     engine: Engine,
     tickers: list[str],
-    session: date,
+    end: date,
     today: date,
     *,
     params: FiveMinuteBarsParams = DEFAULT_FIVE_MINUTE_BARS,
     fetch: Fetch = yahoo.fetch_bars_5m_many,
     echo: Callable[[str], None] = print,
 ) -> ingest.IngestReport:
-    """Fetch what `bars_5m` lacks through `session`, the last closed one.
+    """Fetch what `bars_5m` lacks through the session before `end`.
 
+    `end` is the last closed session, as `cli._nightly_end` gives it. Its
+    own bars wait a session: their volume is still provisional (module
+    docstring), so the 13:15 PT chain after the next session's close is
+    the one that fetches, and no request reaches past the target session.
     `today` is the fetch day in ET, stored as `fetched_on`. One `runs` row
     (`job = 'bars_5m'`) whether it fetched or skipped; `notes` says which.
     Rows commit per `params.write_chunk` tickers, so an interrupt costs one
     chunk and the next run resumes from each ticker's latest bar.
     """
+    session = settled_session(engine, end)
     with ingest.run_job(
-        engine, JOB, {"tickers": len(tickers), "session": str(session), "today": str(today)}
+        engine,
+        JOB,
+        {
+            "tickers": len(tickers),
+            "end": str(end),
+            "session": None if session is None else str(session),
+            "today": str(today),
+        },
     ) as report:
+        if session is None:
+            report.notes = f"skipped: trading_days holds no session before {end}"
+            echo(f"bars_5m: {report.notes}")
+            return report
         last_bar = last_bar_start(session, is_early_close(engine, session), params)
         plan = plan_fetch(latest_stored(engine, tickers), last_bar, today, params)
         if not plan.starts:
@@ -204,11 +242,11 @@ def run_bars_5m(
         # ~4.6M rows and made an interrupt lose the whole fetch; a batch is
         # 100 tickers, and the next run resumes after the last one written.
         for start, group in plan.starts.items():
-            echo(f"bars_5m: {len(group)} ticker(s) from {start} to {today}")
+            echo(f"bars_5m: {len(group)} ticker(s) from {start} to {session}")
             for i in range(0, len(group), params.batch_size):
                 batch = group[i : i + params.batch_size]
-                got = fetch(batch, start, today, params.batch_size)
-                daily = _daily(engine, batch, start, today)
+                got = fetch(batch, start, session, params.batch_size)
+                daily = _daily(engine, batch, start, session)
                 daily_by = {str(t): g for t, g in daily.groupby("ticker", sort=False)}
                 no_daily = daily.iloc[0:0]
                 for ticker in batch:

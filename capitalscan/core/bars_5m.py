@@ -17,8 +17,9 @@ has no repair step: `hourly_split_repair` exists because an hourly bar
 carries no fetch date, so the repair has to infer each day's scale from its
 ratio to the daily bar.
 
-**A split between a bar and its fetch** only happens on a backfill, since
-the nightly fetches each session on its own day. Yahoo had adjusted every
+**A split between a bar and its fetch** happens on a backfill, and on the
+nightly when a split's ex-date is the fetch day, since the nightly fetches
+each session one session later (2026-12-16). Yahoo had adjusted every
 such day the probe saw but one, so `split_divisors` checks each one against
 the stored daily bar and settles it on one known factor or rejects it.
 """
@@ -99,7 +100,7 @@ def plan_fetch(
     """Per ticker, where the next fetch starts, from its latest stored bar.
 
     A ticker holding `last_bar` is complete, so of the three daily chains
-    only the first after the close fetches. One with nothing stored gets
+    only the first to target a session fetches it. One with nothing stored gets
     the whole window: the backfill, and a new ticker's first night. A
     finished session starts the next fetch the day after it, and a partial
     one starts it at its own start, so a bar Yahoo published late is
