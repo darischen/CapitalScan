@@ -350,3 +350,25 @@ def test_a_held_history_is_not_rebuilt(calls, monkeypatch):
         "run_ticker_sync",
     ):
         assert step not in names, step
+
+
+def test_a_history_the_daily_fetch_held_is_not_rebuilt(calls, monkeypatch):
+    """MSGS, 2026-11-23: 90 of 2,811 rows on a new scale. The daily fetch
+    wrote nothing for it (`ingest.guard_history_write`); rebuilding on the
+    rows it left would still serve a history the repair never reached."""
+    why = "the fetch changes MSGS ... at 1.3280 but returned 90 of 2,811 stored rows"
+
+    def held_fetch(*args, **kwargs):
+        calls.append(("run_bars_daily", args, kwargs))
+        return ingest.IngestReport(job="bars_daily", run_id="add_ticker_test", held={"VGT": why})
+
+    monkeypatch.setattr(ingest, "run_bars_daily", held_fetch)
+
+    with pytest.raises(typer.Exit) as exc:
+        _run("VGT", etf=True)
+
+    assert exc.value.exit_code == 1
+    names = _names(calls)
+    assert "run_shares" in names
+    for step in ("run_indicators", "run_events", "backtest", "run_ticker_sync"):
+        assert step not in names, step

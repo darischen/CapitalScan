@@ -2572,8 +2572,12 @@ def add_ticker(
         # A fund has none to resolve (ADR 147).
         report = ingest.run_sector_backfill(companies, engine)
         console.print(f"sector: {report.notes}")
-    report = ingest.run_bars_daily(tickers, start, end)
-    console.print(f"bars --daily: {report.rows_written:,} written")
+    # A history fetch: it starts at each ticker's first stored bar if that is
+    # older, keeps stored rows Yahoo serves without a split they apply, and
+    # writes nothing for a ticker whose short fetch would change the scale
+    # (`ingest.guard_history_write`, 2026-12-21).
+    daily = ingest.run_bars_daily(tickers, start, end)
+    console.print(f"bars --daily: {daily.rows_written:,} written")
     # Yahoo serves 730 days of hourly bars at most, the window `bars --hourly
     # --backfill` asks for (DESIGN §4.4).
     report = ingest.run_bars_hourly(tickers, end - timedelta(days=730), end)
@@ -2587,8 +2591,9 @@ def add_ticker(
         console.print(f"earnings: {report.rows_written:,} written")
     # **No rebuild on a history that is not on one scale** (2026-12-08), the
     # same test the nightly holds a ticker back on. Rebuilding SITM on its
-    # unadjusted history is what put a fake signal on the site.
-    held = ingest.split_quarantine(engine, tickers, end)
+    # unadjusted history is what put a fake signal on the site. A ticker the
+    # daily fetch held is the same case: its repair never reached `bars`.
+    held = {**ingest.split_quarantine(engine, tickers, end), **daily.held}
     if held:
         for ticker, why in sorted(held.items()):
             console.print(f"[red]error[/red]: {ticker} held back: {why}")

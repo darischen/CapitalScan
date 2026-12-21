@@ -62,39 +62,29 @@ pull to "keep it in sync" is the mistake.
 
 ## Open
 
-### `add-ticker`'s own history fetch has no coverage check
+### CBSH's daily history sits on two scales at its 2026 stock dividend (found 2026-12-21)
 
-`refetch_is_complete` guards the nightly's split re-fetch only. `cscan
-add-ticker` re-fetches a whole history through `run_bars_daily` and upserts
-whatever comes back, so a repair run on a degraded vendor day could splice
-two scales the way MSGS's did. `split_quarantine` stops the rebuild when the
-ex-date pair reads unadjusted, not when the splice sits elsewhere.
+CBSH's 1.05 of 2026-12-01 is in `corporate_actions`, and `bars` reads
+54.16 on 11-27, then **51.1714 on 11-30**, then 49.92 on 12-01. The 11-30
+row is 53.73 / 1.05, written by the 12-01 nightly; every row before it
+came from the 12-02 full re-fetch on Yahoo's unadjusted scale (52.87 on
+11-20, matching Yahoo). Yahoo now lists no 2026 split for CBSH (its last
+is 2025-12-02) and serves no 11-30 row, so the vendor audit cannot see
+the step: the earlier day has a Yahoo row, and 1.05 sits under its 15%
+seam floor. A fake 5.5% fall on 11-30 in a series that is otherwise
+unadjusted for the dividend. Needs the owner: divide the rows before 11-30
+by 1.05 (the project's convention for a recorded split), or set 11-30 back
+on Yahoo's scale and treat the 2026 dividend as Yahoo does. Either is a
+hand repair with a ledger row.
 
-**A second way the same command can damage a good history (found
-2026-12-08).** Yahoo now serves EMBJ's 4-for-1 of 2026-11-16 unadjusted
-(78.73 on 11-13, 18.90 on 11-17) and LBRDA's 1.067 of 2025-07 unadjusted;
-`bars` holds both adjusted, correctly. `add-ticker EMBJ` would write the
-vendor's unadjusted closes back over twenty years. Inside 120 days of the
-ex-date `reconcile_daily_splits` re-adjusts them, because every row is fresh
-from that run; after 2027-03-16 nothing would. Do not run `add-ticker` on a
-ticker the vendor serves unadjusted without checking its closes across the
-ex-date afterwards. **The owner left both as they are (2026-12-09):** the
-stored rows are correct, and the monthly audit lists them under "Yahoo's
-side". If either leaves that list, it was re-fetched onto Yahoo's scale.
+### Two hourly bars carry a stale vendor print (found 2026-12-08)
 
-### `hourly_split_repair` cannot fix a day that mixes two scales (found 2026-12-08)
-
-It matches a whole day: the session's high and low must name the same
-factor. SITM's half day of 2026-11-27 had three bars from the 12-08
-re-fetch (adjusted) and one the re-fetch did not return (12:30 ET,
-unadjusted), so its high read 3.0 and its low 1.0, and the day was left as
-stored. Repaired by hand 2026-12-08. A per-run-id or containment match would
-catch it. Two other days have one hourly bar far above the daily range,
 FTNT 2025-08-07 (12:30 ET, high 96.58 against a daily high of 75.35) and
-SWKS 2025-02-06 (14:30 ET, 87.08 against 67.30). Both are gap-down sessions,
-and each bad high equals the prior session's close exactly: a stale vendor
-print, not a split. Left as stored, since no factor explains them, but the
-backtest reads them when it orders that day's exits.
+SWKS 2025-02-06 (14:30 ET, 87.08 against 67.30). Both are gap-down
+sessions, and each bad high equals the prior session's close exactly: a
+stale print, not a split. `hourly_split_repair` reads only tickers with a
+split pending after their bars, and no factor explains these, so they stay
+as stored. The backtest reads them when it orders that day's exits.
 
 ### Model research open since Session 26 (2026-09-05)
 
@@ -1398,6 +1388,56 @@ broker APIs move, and the Schwab API is itself the successor to TD
 Ameritrade's.
 
 ## Closed, refuted or answered — do not reopen
+
+### ~~`add-ticker`'s own history fetch has no coverage check~~ FIXED 2026-12-21
+
+`run_bars_daily` treats a window longer than `SPLIT_RECONCILE_DAYS` as a
+history fetch (`add-ticker`, `bars --daily --lookback` past 120, the
+backfill) and checks it against `bars` before writing
+(`ingest.guard_history_write`, `core.vendor_audit.plan_history_write`):
+
+- It starts at each ticker's first stored bar when that is older than the
+  window. Fourteen tickers held bars from before `add-ticker`'s 8,500 days.
+- Fetched rows Yahoo serves without a split the stored rows apply stay
+  unwritten up to that split's ex-date, one `vendor_unadjusted_rows_kept`
+  flag per span. ADR 216's comparison, at write time.
+- A fetch whose rows would change any stored close's scale (stored rows
+  lacking a split, or two or more unexplained days) must return 95% of the
+  stored rows after the kept split, or nothing of the ticker is written: a
+  `history_refetch_incomplete` flag, `report.held`, and `add-ticker`
+  rebuilds nothing. A short fetch that agrees with the store is written.
+
+Read-only on the workstation copy and Yahoo's live series, 2026-12-21:
+`add-ticker EMBJ` would keep 5,850 stored rows and write 23; LBRDA keeps
+2,679 and writes 277; MSGS (Yahoo serves 109 of 2,828 rows, all agreeing)
+writes 109 and is not held; APH's fetch starts 2003-08-25. Tests:
+`test_history_fetch_guard.py`, `test_vendor_audit_core.py::TestHistoryWrite`.
+
+The original entry: `refetch_is_complete` guarded the nightly's split
+re-fetch only, so a repair run on a degraded vendor day could splice two
+scales the way MSGS's did; and Yahoo serves EMBJ's 4-for-1 and LBRDA's
+1.067 unadjusted, so `add-ticker EMBJ` would have written the vendor's
+closes back over twenty years once the split was 120 days old.
+
+### ~~`hourly_split_repair` cannot fix a day that mixes two scales~~ FIXED 2026-12-21
+
+A day whose high and low name different factors is now matched bar by bar
+(`ingest._per_bar_factors`): each bar takes the one factor that puts it
+inside the daily range, and a bar two factors fit takes the one its run's
+other bars share. The divided day must still land on the daily bar, and a
+day given a divisor that misses it is left and counted.
+
+A dry run on the workstation copy found 13 bars on four days still on two
+scales, all of which the next nightly's repair settles: PANW 2024-12-05
+(six bars at half the daily scale, divided twice for its 2-for-1, beside
+one that was not), SNDK 2026-02-02 and 07-10 (four bars at 1/8, divided
+twice for its 8-for-1, inside one run), and CBSH 2026-11-27 (three bars at
+1/1.05). The repaired SNDK and CBSH bars equal Yahoo's live hourly bars
+over the split ratio to the fourth decimal. The count of days "left as
+stored" falls with it (RUSHB 56 to 0): days whose bars sat inside the daily
+range at 1.0 without reaching its high or low were counted there before.
+SITM's 2026-11-27, the day that found it, was repaired by hand on
+2026-12-08. Test: `test_hourly_split_repair.py`.
 
 ### ~~Capture Yahoo's 5-minute bars on `wivie`~~ BUILT 2026-12-13 (ADR 218)
 

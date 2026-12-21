@@ -30,10 +30,13 @@ from capitalscan.core import universe as core_universe
 from capitalscan.core.config import (
     DEFAULT_HOURLY_SPLIT_DETECTION,
     DEFAULT_HOURLY_SPLIT_GUARD,
+    DEFAULT_VENDOR_AUDIT,
     Config,
     SharesPlausibility,
     SplitParams,
+    VendorAuditParams,
 )
+from capitalscan.core.vendor_audit import Split, describe, plan_history_write
 from capitalscan.jobs import db_io
 from capitalscan.jobs.config import resolve_config
 from capitalscan.jobs.fetch import finnhub, sec, wikipedia, yahoo
@@ -107,6 +110,9 @@ class IngestReport:
     #: (2026-12-02: SOXX, APH, MNST, RUSHA, RUSHB and CTVA kept bands on the
     #: pre-split scale for weeks).
     history_rewritten: list[str] = field(default_factory=list)
+    #: Tickers a history fetch wrote nothing for, with why
+    #: (`guard_history_write`). `add-ticker` rebuilds none of them.
+    held: dict[str, str] = field(default_factory=dict)
 
 
 # ============ Run bookkeeping (invariant 6) ============
@@ -898,6 +904,47 @@ def _repair_factors(pending: Sequence[float]) -> set[float]:
     return set({round(f, 6): f for f in candidates}.values())
 
 
+def _per_bar_factors(
+    day_rows: pd.DataFrame, factors: set[float], daily_high: float, daily_low: float, tol: float
+) -> dict | None:
+    """Row divisors for a day the whole-day match cannot settle, or None.
+
+    **A day can hold bars on two scales** (2026-12-08). SITM's half day of
+    2026-11-27 kept one bar from a fetch before its 3-for-1 beside three
+    from the 12-08 re-fetch, so the day's high read 3.0 and its low 1.0 and
+    the whole-day match in `_repair_divisors` left it, 415.99 against a
+    daily high of 138.66. The same read on `wivie`'s copy found PANW
+    2024-12-05 (six bars divided twice for its 2-for-1, beside one that was
+    not) and SNDK 2026-02-02 and 07-10 (bars divided twice for the 8-for-1,
+    inside one run).
+
+    Each bar takes the one factor that puts it inside the daily range, at
+    `tol`. Containment, not equality: one bar need not reach the day's high
+    or low. A bar that fits two factors, which a ratio near 1.0 allows, takes
+    the one its run's other bars share, since one fetch writes one scale.
+    None when any bar is left with no factor or more than one: a bad print
+    (HON 2025-02-06) fits none. The caller still requires the divided day's
+    high and low to land on the daily bar.
+    """
+    fits = {
+        idx: {
+            f
+            for f in factors
+            if row["high"] / f <= daily_high * (1 + tol) and row["low"] / f >= daily_low * (1 - tol)
+        }
+        for idx, row in day_rows.iterrows()
+    }
+    out: dict = {}
+    for _, rows in day_rows.groupby("run_id", sort=False, dropna=False):
+        shared = set.intersection(*(fits[idx] for idx in rows.index))
+        for idx in rows.index:
+            choice = fits[idx] if len(fits[idx]) == 1 else fits[idx] & shared
+            if len(choice) != 1:
+                return None
+            out[idx] = next(iter(choice))
+    return out
+
+
 def _repair_divisors(
     stored: pd.DataFrame, splits: pd.DataFrame, daily: pd.DataFrame
 ) -> tuple[pd.Series, set]:
@@ -906,9 +953,10 @@ def _repair_divisors(
     A day's observed ratio is its stored hourly high over its daily high.
     It takes the one factor from `_repair_factors` within
     `repair_match_tolerance` of that ratio. A day near none, or near two,
-    keeps divisor 1.0 and, when it sits off 1.0, is returned as unmatched:
-    CRWD's 1.037 of 2026-06-04 is a bad hourly bar, not a split, and
-    dividing it by anything would invent a price (invariant 4).
+    is matched bar by bar (`_per_bar_factors`); one that still settles
+    nothing keeps divisor 1.0 and, when it sits off 1.0, is returned as
+    unmatched: CRWD's 1.037 of 2026-06-04 is a bad hourly bar, not a split,
+    and dividing it by anything would invent a price (invariant 4).
 
     `_split_adjustment_factor` serves the fetch path and stays as it is: it
     decides between two hypotheses, 1.0 and the full product, at a 0.10
@@ -928,6 +976,7 @@ def _repair_divisors(
     daily_low = daily.set_index("d")["low"]
 
     by_day: dict = {}
+    by_row: dict = {}
     unmatched: set = set()
     for d, hh in day_high.items():
         values = (daily_high.get(d), daily_low.get(d), hh, day_low.get(d))
@@ -945,9 +994,15 @@ def _repair_divisors(
         by_low = [f for f in factors if abs((hl / dl) / f - 1.0) <= tol]
         if len(by_high) == 1 and by_high == by_low:
             by_day[d] = by_high[0]
+            continue
+        mixed = _per_bar_factors(stored.loc[row_day == d], factors, dh, dl, tol)
+        if mixed is not None:
+            by_row.update(mixed)
         elif abs(hh / dh - 1.0) > tol or abs(hl / dl - 1.0) > tol:
             unmatched.add(d)
     divisor = row_day.map(lambda d: by_day.get(d, 1.0)).astype("float64")
+    for idx, factor in by_row.items():
+        divisor.at[idx] = factor
     return divisor, unmatched
 
 
@@ -995,6 +1050,11 @@ def run_hourly_split_repair(engine: Engine | None = None) -> IngestReport:
     or the fetch had divided twice. The repair now matches at
     `repair_match_tolerance` against every subset product and reciprocal.
 
+    **A day on two scales since 2026-12-21.** A re-fetch that misses one
+    bar leaves that bar on the old scale beside fresh ones (SITM 2026-11-27,
+    repaired by hand 2026-12-08). `_per_bar_factors` then matches each
+    bar on its own, and the divided day must still agree with the daily bar.
+
     Volume stays as stored, as the fetch path leaves it.
     """
     engine = engine or db_io.get_engine()
@@ -1008,7 +1068,7 @@ def run_hourly_split_repair(engine: Engine | None = None) -> IngestReport:
             with engine.connect() as conn:
                 stored = pd.read_sql(
                     text(
-                        "SELECT ticker, ts, open, high, low, close, source FROM bars "
+                        "SELECT ticker, ts, open, high, low, close, source, run_id FROM bars "
                         "WHERE ticker = :t AND interval = '1h' AND ts < :end ORDER BY ts"
                     ),
                     conn,
@@ -1042,6 +1102,10 @@ def run_hourly_split_repair(engine: Engine | None = None) -> IngestReport:
             lo = adjusted.groupby(adj_day)["low"].min() / daily.set_index("d")["low"]
             tol = DEFAULT_HOURLY_SPLIT_DETECTION.repair_match_tolerance
             agrees = set(hi.index[((hi - 1.0).abs() <= tol) & ((lo - 1.0).abs() <= tol)])
+            # A day given a divisor that then misses the daily bar is left too,
+            # and counted: a two-scale day's fetches can each fit a factor
+            # and still not reach the daily range together.
+            unresolved_days += len(set(adj_day[divisor.ne(1.0)]) - agrees)
             changed = divisor.ne(1.0) & adj_day.isin(agrees)
             if not changed.any():
                 continue
@@ -1061,7 +1125,8 @@ def run_hourly_split_repair(engine: Engine | None = None) -> IngestReport:
         report.notes = (
             f"{report.rows_written} hourly bar(s) re-adjusted across {len(repaired)} ticker(s)"
             + (f": {', '.join(repaired[:15])}" if repaired else "")
-            + f"; {unresolved_days} day(s) left as stored, matching no known factor"
+            + f"; {unresolved_days} day(s) left as stored, matching no known factor "
+            "or missing the daily bar once divided"
         )
         console.print(f"hourly split repair: {report.notes}")
     return report
@@ -1181,21 +1246,156 @@ def _drop_delisted_before(engine: Engine, tickers: list[str], start: date) -> li
     return [t for t in tickers if t not in dead]
 
 
+def history_starts(stored: pd.DataFrame, tickers: Sequence[str], start: date) -> dict[str, date]:
+    """Each ticker's fetch start: `start`, or its first stored bar if earlier.
+
+    A history fetch replaces what it reaches and nothing else, so it must
+    reach every stored row or the rows before it keep the old scale beside
+    the new one. Fourteen tickers held bars from before `add-ticker`'s
+    8,500 days on 2026-12-20 (APH, EMBJ, MNST and the indexes among them).
+    """
+    first = stored.groupby("ticker")["day"].min().to_dict() if not stored.empty else {}
+    return {t: min(start, first[t]) if t in first else start for t in tickers}
+
+
+#: `bar_rejects.rule`: a history fetch would have changed stored rows'
+#: scale without covering them, so nothing was written for the ticker.
+HISTORY_INCOMPLETE_RULE = "history_refetch_incomplete"
+
+#: `bar_rejects.rule`: the vendor lacks a split the stored rows apply, so a
+#: history fetch left those rows as stored. One per span.
+VENDOR_UNADJUSTED_KEPT_RULE = "vendor_unadjusted_rows_kept"
+
+
+def guard_history_write(
+    clean: pd.DataFrame,
+    stored: pd.DataFrame,
+    splits: dict[str, list[Split]],
+    starts: dict[str, date],
+    end: date,
+    run_id: str,
+    params: VendorAuditParams = DEFAULT_VENDOR_AUDIT,
+) -> tuple[pd.DataFrame, list[dict], dict[str, str]]:
+    """The rows of a history fetch that may be written, the flags, the held.
+
+    **A daily fetch past the split window compares itself with `bars`
+    first** (2026-12-21). `cscan add-ticker` upserted a whole fetched
+    history, with two ways to damage a good one:
+
+    - **Yahoo's scale lacking a split the stored rows apply.** EMBJ's
+      4-for-1 and LBRDA's 1.067: twenty years of correct closes overwritten
+      by the vendor's, and after 120 days nothing re-adjusts them. Those
+      rows are dropped before the write and the stored ones stand
+      (`core.vendor_audit.plan_history_write`).
+    - **A short fetch that changes the scale.** MSGS's 90 rows of 2,811,
+      adjusted beside older unadjusted ones. A fetch whose rows would
+      change any stored close's scale must cover the stored rows from the
+      kept split on (`refetch_is_complete`), or nothing of it is written,
+      the ticker is held, and the next run tries again.
+
+    A short fetch that agrees with the store is written: it changes no
+    scale. That is the retired or short-served symbol `--no-probe` exists
+    to repair (AVB, MSGS after 2026-12-08).
+    """
+    if clean.empty or stored.empty:
+        return clean, [], {}
+    day = pd.to_datetime(clean["ts"]).dt.date
+    keep = pd.Series(True, index=clean.index)
+    flags: list[dict] = []
+    held: dict[str, str] = {}
+    for ticker, window_start in starts.items():
+        mine = clean["ticker"] == ticker
+        rows = stored.loc[
+            (stored["ticker"] == ticker) & (stored["day"] >= window_start) & (stored["day"] <= end)
+        ]
+        if rows.empty:
+            continue
+        fetched = pd.DataFrame({"day": day[mine], "close": clean.loc[mine, "close"]})
+        plan = plan_history_write(ticker, rows, fetched, splits.get(ticker, []), params)
+        if plan.keep_before is not None:
+            keep &= ~(mine & (day < plan.keep_before))
+            for span in plan.kept:
+                flags.append(
+                    {
+                        "ticker": ticker,
+                        "ts": pd.Timestamp(span.last),
+                        "rule": VENDOR_UNADJUSTED_KEPT_RULE,
+                        "severity": "flag",
+                        "payload": _json_safe_payload({"span": describe(span)}),
+                        "run_id": run_id,
+                    }
+                )
+                console.print(f"[bold yellow]kept[/bold yellow] {describe(span)}")
+        if not plan.rewrites:
+            continue
+        since = plan.keep_before or window_start
+        n_fetched = int((mine & keep & (day >= since)).sum())
+        n_stored = int((rows["day"] >= since).sum())
+        if refetch_is_complete(n_fetched, n_stored):
+            continue
+        keep &= ~mine
+        why = (
+            f"the fetch changes {describe(plan.rewrites[0])} but returned "
+            f"{n_fetched:,} of {n_stored:,} stored rows"
+        )
+        held[ticker] = why
+        flags.append(
+            {
+                "ticker": ticker,
+                "ts": pd.Timestamp(plan.rewrites[0].first),
+                "rule": HISTORY_INCOMPLETE_RULE,
+                "severity": "flag",
+                "payload": _json_safe_payload(
+                    {
+                        "start": str(window_start),
+                        "end": str(end),
+                        "rows_fetched": n_fetched,
+                        "rows_stored": n_stored,
+                        "rewrites": [describe(s) for s in plan.rewrites],
+                    }
+                ),
+                "run_id": run_id,
+            }
+        )
+        console.print(f"[bold yellow]held[/bold yellow] {ticker}: {why}; nothing written")
+    return clean.loc[keep].reset_index(drop=True), flags, held
+
+
 def run_bars_daily(
     tickers: list[str], start: date, end: date, engine: Engine | None = None
 ) -> IngestReport:
     engine = engine or db_io.get_engine()
     tickers = _drop_delisted_before(engine, tickers, start)
+    # **A window past `SPLIT_RECONCILE_DAYS` is a history fetch** and checks
+    # itself against `bars` (`guard_history_write`): `reconcile_daily_splits`
+    # protects 120 days and no more. The nightly's few days are unchanged.
+    history = (end - start).days > SPLIT_RECONCILE_DAYS
     with run_job(
         engine, "bars_daily", {"tickers": tickers, "start": str(start), "end": str(end)}
     ) as report:
-        raw = yahoo.fetch_bars_daily(tickers, start, end)
+        if history:
+            # `jobs.vendor_audit` imports this module, so it is read here.
+            from capitalscan.jobs import vendor_audit as audit_io
+
+            stored = audit_io.fetch_stored(engine, tickers)
+            starts = history_starts(stored, tickers, start)
+            raw = yahoo.fetch_bars_daily(tickers, min(starts.values(), default=start), end)
+            if not raw.empty:
+                own = pd.to_datetime(raw["ts"]).dt.date >= raw["ticker"].map(starts)
+                raw = raw.loc[own].reset_index(drop=True)
+        else:
+            raw = yahoo.fetch_bars_daily(tickers, start, end)
         raw["interval"] = "1d"
         raw["source"] = "yahoo"
         raw["run_id"] = report.run_id
 
         actions = _read_corporate_actions(engine, tickers)
         clean, rejects = validate_bars(raw, actions)
+        if history:
+            clean, flags, report.held = guard_history_write(
+                clean, stored, audit_io.fetch_splits(engine, tickers), starts, end, report.run_id
+            )
+            rejects = [r for r in rejects if r["ticker"] not in report.held] + flags
 
         for r in rejects:
             r["run_id"] = report.run_id
@@ -1205,7 +1405,7 @@ def run_bars_daily(
             db_io.append(engine, "bar_rejects", rejects)
 
         report.rows_written = db_io.upsert(engine, "bars", clean, ["ticker", "ts", "interval"])
-        report.tickers = sorted(set(raw["ticker"])) if not raw.empty else []
+        report.tickers = sorted(set(raw["ticker"]) - set(report.held)) if not raw.empty else []
         _update_ticker_coverage(engine, clean)
 
         # **The vendor's adjustment cannot be assumed.** See

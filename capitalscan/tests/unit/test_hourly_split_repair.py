@@ -23,7 +23,7 @@ import pytest
 from capitalscan.jobs import cli, ingest
 
 
-def _hourly(day: str, high: float, ticker: str = "SOXX") -> list[dict]:
+def _hourly(day: str, high: float, ticker: str = "SOXX", run_id: str = "r0") -> list[dict]:
     return [
         {
             "ticker": ticker,
@@ -33,9 +33,23 @@ def _hourly(day: str, high: float, ticker: str = "SOXX") -> list[dict]:
             "low": high - 2,
             "close": high - 1,
             "source": "yahoo",
+            "run_id": run_id,
         }
         for h in (14, 15, 16)
     ]
+
+
+def _bar(ts: str, o: float, h: float, low: float, c: float, run_id: str, ticker: str) -> dict:
+    return {
+        "ticker": ticker,
+        "ts": pd.Timestamp(ts, tz="UTC"),
+        "open": o,
+        "high": h,
+        "low": low,
+        "close": c,
+        "source": "yahoo",
+        "run_id": run_id,
+    }
 
 
 @pytest.fixture
@@ -204,3 +218,104 @@ def test_one_bad_print_does_not_choose_the_factor(wired: dict[str, Any]) -> None
     report = _run(wired)
     assert wired["written"] == []
     assert "1 day(s) left as stored" in report.notes
+
+
+# SITM's half day of 2026-11-27, as stored before the hand repair of
+# 2026-12-08 (OPERATIONS.md). The 12-08 re-fetch rewrote three bars on the
+# post-split scale and did not return the 12:30 ET bar, which stayed at 3x.
+SITM_FRESH = "bars_hourly_20261209T035130_273dfdb8"
+SITM_OLD = "bars_hourly_20261128T211500_0b1c2d3e"
+SITM_DAY = [
+    _bar("2026-11-27 14:30", 136.3267, 136.3267, 130.14, 135.33, SITM_FRESH, "SITM"),
+    _bar("2026-11-27 15:30", 135.2233, 137.0033, 134.6833, 136.4967, SITM_FRESH, "SITM"),
+    _bar("2026-11-27 16:30", 136.4967, 137.7233, 134.39, 134.5033, SITM_FRESH, "SITM"),
+    _bar("2026-11-27 17:30", 404.02, 415.99, 399.57, 415.99, SITM_OLD, "SITM"),
+]
+
+
+def test_a_day_on_two_scales_divides_only_the_stale_fetch(wired: dict[str, Any]) -> None:
+    """The day's high read 3.0 and its low 1.0, so the whole-day match left
+    it: 415.99 against a daily high of 138.66, read by the backtest. The
+    bars one fetch wrote share a scale, so each fetch takes its own factor."""
+    wired["splits"] = [("SITM", date(2026, 12, 7), 3.0)]
+    wired["stored"] = SITM_DAY
+    wired["daily"] = [("SITM", date(2026, 11, 27), 138.6633, 130.14)]
+    report = _run(wired)
+    (_, frame, _), *_ = wired["written"]
+    assert frame["ts"].tolist() == [pd.Timestamp("2026-11-27 17:30", tz="UTC")]
+    assert frame[["open", "high", "low", "close"]].iloc[0].tolist() == [
+        134.6733,
+        138.6633,
+        133.19,
+        138.6633,
+    ]
+    assert report.rows_written == 1
+    assert "0 day(s) left as stored" in report.notes
+
+
+def test_a_fetch_takes_the_one_factor_all_its_bars_fit(wired: dict[str, Any]) -> None:
+    """A spin-off's 1.057 sits close to 1.0. The 16:30 bar fits inside the
+    daily range at either factor; the 15:30 bar from the same fetch fits
+    only at 1.057, and they share it."""
+    wired["splits"] = [("SPGI", date(2026, 7, 1), 1.057)]
+    wired["stored"] = [
+        _bar("2026-03-02 14:30", 97.0, 98.0, 95.0, 96.0, "fresh", "SPGI"),
+        _bar("2026-03-02 15:30", 104.0, 105.7, 103.0, 104.0, "stale", "SPGI"),
+        _bar("2026-03-02 16:30", 100.44, 100.4679, 100.415, 100.44, "stale", "SPGI"),
+    ]
+    wired["daily"] = [("SPGI", date(2026, 3, 2), 100.0, 95.0)]
+    _run(wired)
+    (_, frame, _), *_ = wired["written"]
+    assert frame["high"].tolist() == [100.0, 95.05]
+    assert frame["low"].tolist() == [97.4456, 95.0]
+
+
+def test_a_two_scale_day_that_misses_the_daily_range_is_left(wired: dict[str, Any]) -> None:
+    """Each fetch fits a factor, but no bar reaches the daily high once
+    divided, so nothing confirms the result against the daily bar."""
+    wired["splits"] = [("SITM", date(2026, 12, 7), 3.0)]
+    wired["stored"] = SITM_DAY
+    wired["daily"] = [("SITM", date(2026, 11, 27), 139.6, 130.14)]
+    report = _run(wired)
+    assert wired["written"] == []
+    assert "1 day(s) left as stored" in report.notes
+
+
+def test_a_fetch_no_factor_fits_leaves_the_whole_day(wired: dict[str, Any]) -> None:
+    """The stale fetch's bar escapes the daily range at every factor: a bad
+    print, not a scale. Nothing on the day is divided."""
+    wired["splits"] = [("SITM", date(2026, 12, 7), 3.0)]
+    bad = dict(SITM_DAY[3], high=480.0)
+    wired["stored"] = [*SITM_DAY[:3], bad]
+    wired["daily"] = [("SITM", date(2026, 11, 27), 138.6633, 130.14)]
+    report = _run(wired)
+    assert wired["written"] == []
+    assert "1 day(s) left as stored" in report.notes
+
+
+def test_a_bar_divided_twice_inside_one_fetch_is_restored(wired: dict[str, Any]) -> None:
+    """SNDK 2026-07-10: one run wrote all seven bars, and the 09:30 bar sat
+    at 1/8 of the others, divided twice for the 8-for-1 of 2026-11-20. The
+    run shares no factor, so each bar takes the one that fits it."""
+    run = "hourly_split_repair_20261129T101500_27eab69e"
+    wired["splits"] = [("SNDK", date(2026, 11, 20), 8.0)]
+    wired["stored"] = [
+        _bar("2026-07-10 13:30", 27.9375, 29.2347, 27.711, 28.8561, run, "SNDK"),
+        _bar("2026-07-10 14:30", 233.735, 239.625, 230.0862, 238.7719, run, "SNDK"),
+        _bar("2026-07-10 15:30", 238.8269, 239.2388, 231.4375, 238.375, run, "SNDK"),
+        _bar("2026-07-10 16:30", 238.312, 242.6738, 237.5225, 242.1225, run, "SNDK"),
+        _bar("2026-07-10 17:30", 242.1006, 243.3544, 239.5012, 241.0069, run, "SNDK"),
+        _bar("2026-07-10 18:30", 241.0062, 242.3125, 239.0667, 240.2812, run, "SNDK"),
+        _bar("2026-07-10 19:30", 240.5017, 240.9875, 236.8975, 239.405, run, "SNDK"),
+    ]
+    wired["daily"] = [("SNDK", date(2026, 7, 10), 243.3544, 221.625)]
+    report = _run(wired)
+    (_, frame, _), *_ = wired["written"]
+    assert frame["ts"].tolist() == [pd.Timestamp("2026-07-10 13:30", tz="UTC")]
+    assert frame[["open", "high", "low", "close"]].iloc[0].tolist() == [
+        223.5,
+        233.8776,
+        221.688,
+        230.8488,
+    ]
+    assert "0 day(s) left as stored" in report.notes

@@ -38,6 +38,7 @@ from capitalscan.core.vendor_audit import (
     describe_seam,
     mismatch_spans,
     needs_look,
+    plan_history_write,
     render_report,
     summarize,
     uncovered_seams,
@@ -528,3 +529,78 @@ class TestSeams:
     def test_seams_lead_the_notes_beside_spans(self) -> None:
         notes = summarize([_audit("MSGS", (), seams=(MSGS_SEAM,))], P)
         assert notes.startswith("1 finding(s) need a look: MSGS seam 2026-07-17 x1.2963")
+
+
+class TestHistoryWrite:
+    """What a full-history fetch may write over a ticker's stored closes.
+
+    `cscan add-ticker` re-fetches a whole history and, until 2026-12-21,
+    upserted whatever came back (BACKLOG, "add-ticker's own history fetch
+    has no coverage check"). On EMBJ or LBRDA that writes Yahoo's
+    unadjusted scale over a correct history, and nothing re-adjusts it once
+    the split is 120 days old.
+    """
+
+    EMBJ_EX = date(2026, 11, 16)
+
+    def _embj(self) -> tuple[pd.DataFrame, pd.DataFrame, list[Split]]:
+        pre = _days(date(2026, 10, 1), 30)
+        post = _days(self.EMBJ_EX, 3)
+        stored = _frame(pre + post, [19.6825] * 30 + [18.77] * 3)
+        vendor = _frame(pre + post, [78.73] * 30 + [18.77] * 3)
+        return stored, vendor, [Split(self.EMBJ_EX, 4.0)]
+
+    def test_rows_the_vendor_serves_without_a_stored_split_are_kept(self) -> None:
+        stored, vendor, splits = self._embj()
+        plan = plan_history_write("EMBJ", stored, vendor, splits, P)
+        assert plan.keep_before == self.EMBJ_EX
+        assert [s.kind for s in plan.kept] == [VENDOR_UNADJUSTED]
+        assert plan.rewrites == ()
+
+    def test_a_split_near_one_is_kept_too(self) -> None:
+        """LBRDA's 1.067: a pair of closes across the ex-date cannot tell it
+        from a day's move, and a run of rows at 0.9372 can."""
+        ex = date(2025, 7, 15)
+        pre = _days(date(2025, 6, 2), 30)
+        post = _days(ex, 3)
+        stored = _frame(pre + post, [93.5895] * 30 + [95.0] * 3)
+        vendor = _frame(pre + post, [99.860001] * 30 + [95.0] * 3)
+        plan = plan_history_write("LBRDA", stored, vendor, [Split(ex, 1.067)], P)
+        assert plan.keep_before == ex
+        assert plan.rewrites == ()
+
+    def test_stored_rows_lacking_a_split_are_a_rewrite(self) -> None:
+        """SITM before its repair: the fetch is the fix, if it is whole."""
+        ex = date(2026, 12, 7)
+        pre = _days(date(2026, 11, 1), 30)
+        stored = _frame(pre, [424.31] * 30)
+        vendor = _frame(pre, [141.4367] * 30)
+        plan = plan_history_write("SITM", stored, vendor, [Split(ex, 3.0)], P)
+        assert plan.keep_before is None
+        assert [s.kind for s in plan.rewrites] == [STORED_UNADJUSTED]
+
+    def test_a_fetch_that_agrees_changes_nothing(self) -> None:
+        d = _days(date(2026, 11, 1), 10)
+        plan = plan_history_write("X", _frame(d, [50.0] * 10), _frame(d, [50.0] * 10), [], P)
+        assert (plan.keep_before, plan.kept, plan.rewrites) == (None, (), ())
+
+    def test_one_corrected_day_is_not_a_rewrite(self) -> None:
+        """A vendor print or a correction (ADR 203), not a scale."""
+        d = _days(date(2026, 11, 1), 10)
+        vendor = _frame(d, [50.0] * 4 + [52.0] + [50.0] * 5)
+        plan = plan_history_write("X", _frame(d, [50.0] * 10), vendor, [], P)
+        assert plan.rewrites == ()
+
+    def test_two_unexplained_days_are_a_rewrite(self) -> None:
+        d = _days(date(2026, 11, 1), 10)
+        vendor = _frame(d, [50.0] * 4 + [52.0, 52.0] + [50.0] * 4)
+        plan = plan_history_write("X", _frame(d, [50.0] * 10), vendor, [], P)
+        assert [s.rows for s in plan.rewrites] == [2]
+
+    def test_a_difference_inside_the_kept_rows_is_not_a_rewrite(self) -> None:
+        """Those rows are not written, so they cannot change the store."""
+        stored, vendor, splits = self._embj()
+        vendor.loc[10:11, "close"] = 70.0
+        plan = plan_history_write("EMBJ", stored, vendor, splits, P)
+        assert plan.keep_before == self.EMBJ_EX
+        assert plan.rewrites == ()

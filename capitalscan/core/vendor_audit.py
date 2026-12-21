@@ -300,6 +300,58 @@ def needs_look(span: Span, params: VendorAuditParams) -> bool:
     return span.rows >= params.min_unexplained_rows
 
 
+@dataclass(frozen=True)
+class HistoryWrite:
+    """What a full-history fetch may write over one ticker's stored closes.
+
+    `keep_before`: fetched rows dated before it stay unwritten and the
+    stored rows stand, because the vendor lacks a split the stored rows
+    apply (`kept`). None when it lacks none. `rewrites`: spans after that
+    where writing the fetch changes the stored scale, the spans
+    `needs_look` names. A write that changes the scale must cover the stored
+    history it replaces, or it splices two scales (MSGS, 2026-11-23).
+    """
+
+    keep_before: date | None
+    kept: tuple[Span, ...]
+    rewrites: tuple[Span, ...]
+
+
+def plan_history_write(
+    ticker: str,
+    stored: pd.DataFrame,
+    fetched: pd.DataFrame,
+    splits: Sequence[Split],
+    params: VendorAuditParams,
+) -> HistoryWrite:
+    """Split a fetch's disagreements with the store into kept and rewritten.
+
+    **The audit's own instrument, at write time** (2026-12-21). ADR 216
+    never repairs toward the vendor, because two of the three tickers off
+    on 2026-12-08 were the vendor's error. `cscan add-ticker` did exactly
+    that: it upserted a whole fetched history, so EMBJ would take Yahoo's
+    unadjusted 78.73 back over twenty years of correct closes.
+
+    A span the vendor's missing split explains is kept up to that split's
+    ex-date: every vendor row before it lacks the split, including rows the
+    store has no counterpart for. LBRDA's 1.067 is decided here as well,
+    from a run of rows at 0.9372, where one pair of closes across the
+    ex-date could not separate it from a day's move.
+    """
+    compared = compare_closes(stored, fetched)
+    spans = [classify_span(s, splits, params) for s in mismatch_spans(ticker, compared, params)]
+    kept = tuple(s for s in spans if s.kind == VENDOR_UNADJUSTED)
+    keep_before = max((s.split_ex_date for s in kept if s.split_ex_date), default=None)
+    rewrites = tuple(
+        s
+        for s in spans
+        if s.kind != VENDOR_UNADJUSTED
+        and needs_look(s, params)
+        and (keep_before is None or s.last >= keep_before)
+    )
+    return HistoryWrite(keep_before=keep_before, kept=kept, rewrites=rewrites)
+
+
 def audit_ticker(
     ticker: str,
     stored: pd.DataFrame,
