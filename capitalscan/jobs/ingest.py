@@ -898,6 +898,47 @@ def _repair_factors(pending: Sequence[float]) -> set[float]:
     return set({round(f, 6): f for f in candidates}.values())
 
 
+def _per_bar_factors(
+    day_rows: pd.DataFrame, factors: set[float], daily_high: float, daily_low: float, tol: float
+) -> dict | None:
+    """Row divisors for a day the whole-day match cannot settle, or None.
+
+    **A day can hold bars on two scales** (2026-12-08). SITM's half day of
+    2026-11-27 kept one bar from a fetch before its 3-for-1 beside three
+    from the 12-08 re-fetch, so the day's high read 3.0 and its low 1.0 and
+    the whole-day match in `_repair_divisors` left it, 415.99 against a
+    daily high of 138.66. The same read on `wivie`'s copy found PANW
+    2024-12-05 (six bars divided twice for its 2-for-1, beside one that was
+    not) and SNDK 2026-02-02 and 07-10 (bars divided twice for the 8-for-1,
+    inside one run).
+
+    Each bar takes the one factor that puts it inside the daily range, at
+    `tol`. Containment, not equality: one bar need not reach the day's high
+    or low. A bar that fits two factors, which a ratio near 1.0 allows, takes
+    the one its run's other bars share, since one fetch writes one scale.
+    None when any bar is left with no factor or more than one: a bad print
+    (HON 2025-02-06) fits none. The caller still requires the divided day's
+    high and low to land on the daily bar.
+    """
+    fits = {
+        idx: {
+            f
+            for f in factors
+            if row["high"] / f <= daily_high * (1 + tol) and row["low"] / f >= daily_low * (1 - tol)
+        }
+        for idx, row in day_rows.iterrows()
+    }
+    out: dict = {}
+    for _, rows in day_rows.groupby("run_id", sort=False, dropna=False):
+        shared = set.intersection(*(fits[idx] for idx in rows.index))
+        for idx in rows.index:
+            choice = fits[idx] if len(fits[idx]) == 1 else fits[idx] & shared
+            if len(choice) != 1:
+                return None
+            out[idx] = next(iter(choice))
+    return out
+
+
 def _repair_divisors(
     stored: pd.DataFrame, splits: pd.DataFrame, daily: pd.DataFrame
 ) -> tuple[pd.Series, set]:
@@ -906,9 +947,10 @@ def _repair_divisors(
     A day's observed ratio is its stored hourly high over its daily high.
     It takes the one factor from `_repair_factors` within
     `repair_match_tolerance` of that ratio. A day near none, or near two,
-    keeps divisor 1.0 and, when it sits off 1.0, is returned as unmatched:
-    CRWD's 1.037 of 2026-06-04 is a bad hourly bar, not a split, and
-    dividing it by anything would invent a price (invariant 4).
+    is matched bar by bar (`_per_bar_factors`); one that still settles
+    nothing keeps divisor 1.0 and, when it sits off 1.0, is returned as
+    unmatched: CRWD's 1.037 of 2026-06-04 is a bad hourly bar, not a split,
+    and dividing it by anything would invent a price (invariant 4).
 
     `_split_adjustment_factor` serves the fetch path and stays as it is: it
     decides between two hypotheses, 1.0 and the full product, at a 0.10
@@ -928,6 +970,7 @@ def _repair_divisors(
     daily_low = daily.set_index("d")["low"]
 
     by_day: dict = {}
+    by_row: dict = {}
     unmatched: set = set()
     for d, hh in day_high.items():
         values = (daily_high.get(d), daily_low.get(d), hh, day_low.get(d))
@@ -945,9 +988,15 @@ def _repair_divisors(
         by_low = [f for f in factors if abs((hl / dl) / f - 1.0) <= tol]
         if len(by_high) == 1 and by_high == by_low:
             by_day[d] = by_high[0]
+            continue
+        mixed = _per_bar_factors(stored.loc[row_day == d], factors, dh, dl, tol)
+        if mixed is not None:
+            by_row.update(mixed)
         elif abs(hh / dh - 1.0) > tol or abs(hl / dl - 1.0) > tol:
             unmatched.add(d)
     divisor = row_day.map(lambda d: by_day.get(d, 1.0)).astype("float64")
+    for idx, factor in by_row.items():
+        divisor.at[idx] = factor
     return divisor, unmatched
 
 
@@ -995,6 +1044,11 @@ def run_hourly_split_repair(engine: Engine | None = None) -> IngestReport:
     or the fetch had divided twice. The repair now matches at
     `repair_match_tolerance` against every subset product and reciprocal.
 
+    **A day on two scales since 2026-12-21.** A re-fetch that misses one
+    bar leaves that bar on the old scale beside fresh ones (SITM 2026-11-27,
+    repaired by hand 2026-12-08). `_per_bar_factors` then matches each
+    bar on its own, and the divided day must still agree with the daily bar.
+
     Volume stays as stored, as the fetch path leaves it.
     """
     engine = engine or db_io.get_engine()
@@ -1008,7 +1062,7 @@ def run_hourly_split_repair(engine: Engine | None = None) -> IngestReport:
             with engine.connect() as conn:
                 stored = pd.read_sql(
                     text(
-                        "SELECT ticker, ts, open, high, low, close, source FROM bars "
+                        "SELECT ticker, ts, open, high, low, close, source, run_id FROM bars "
                         "WHERE ticker = :t AND interval = '1h' AND ts < :end ORDER BY ts"
                     ),
                     conn,
@@ -1042,6 +1096,10 @@ def run_hourly_split_repair(engine: Engine | None = None) -> IngestReport:
             lo = adjusted.groupby(adj_day)["low"].min() / daily.set_index("d")["low"]
             tol = DEFAULT_HOURLY_SPLIT_DETECTION.repair_match_tolerance
             agrees = set(hi.index[((hi - 1.0).abs() <= tol) & ((lo - 1.0).abs() <= tol)])
+            # A day given a divisor that then misses the daily bar is left too,
+            # and counted: a two-scale day's fetches can each fit a factor
+            # and still not reach the daily range together.
+            unresolved_days += len(set(adj_day[divisor.ne(1.0)]) - agrees)
             changed = divisor.ne(1.0) & adj_day.isin(agrees)
             if not changed.any():
                 continue
@@ -1061,7 +1119,8 @@ def run_hourly_split_repair(engine: Engine | None = None) -> IngestReport:
         report.notes = (
             f"{report.rows_written} hourly bar(s) re-adjusted across {len(repaired)} ticker(s)"
             + (f": {', '.join(repaired[:15])}" if repaired else "")
-            + f"; {unresolved_days} day(s) left as stored, matching no known factor"
+            + f"; {unresolved_days} day(s) left as stored, matching no known factor "
+            "or missing the daily bar once divided"
         )
         console.print(f"hourly split repair: {report.notes}")
     return report
