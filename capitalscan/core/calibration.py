@@ -129,17 +129,15 @@ DEFAULT_BUCKETS = 10
 #: measured to miss reads as more trustworthy than one that admits it,
 #: which is the worse failure. -> RESULTS.md 2026-09-08, BACKLOG 2026-09-27.
 MODEL_CAVEAT = (
-    "Use these to rank signals, not as exact odds. The model recalibrates "
-    "weekly on the last six months. From the 2026-12-26 refit each chance "
-    "counts every past signal once; earlier refits counted each run of "
-    "repeat signals on one ticker once and stated longs about 8 to 10 "
-    "points high. The level still leans with the market: when it cools the "
-    "stated chance runs high, and when it heats up it runs low. How often "
-    "any signal reaches +3% has ranged from 37% to 65% month to month over "
-    "the past year, more than the model's whole edge, so the interval is a "
-    "lower bound on the true uncertainty, and coverage decays with distance "
-    "from the training window. Advisory only: this states what historically "
-    "followed signals like this one, not what will happen."
+    "Use these to rank signals, not as exact odds. Recalibrated weekly on "
+    "the last six months. From the 2026-12-26 refit each chance counts "
+    "every past signal once; before that, longs read about 8 to 10 points "
+    "high. The level still leans with the market: it runs high when the "
+    "market cools and runs low when it heats up. The monthly +3% rate has "
+    "swung from 37% to 65%, more than the model's whole edge, so the "
+    "interval is a lower bound and coverage fades with distance from the "
+    "training window. Advisory only: this states what historically followed "
+    "signals like this one, not what will happen."
 )
 
 
