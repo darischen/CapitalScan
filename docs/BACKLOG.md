@@ -1191,6 +1191,16 @@ exactly this, and reading it as a single number is what kept the wrong
 target in view for so long — split by family before drawing any conclusion
 from it.
 
+**RE-MEASURED 2026-12-21 (RESULTS): it fails at most anchors.** Twelve
+quarterly refits, 2024-01 to 2026-10, each scored on its own quarter: 4 to
+10 of the ten heads within 0.05, mean 7.0. The upper quantiles sit too low
+(q75 and q95 coverage 2.5 to 3.5 points under nominal), so realised returns
+land above the fan more often than it says. The 2026-09-27 answer below
+rested on one anchor that happened to pass. Still displayed nowhere (ADR
+172), so it stays below every displayed head in priority. If the fan ever
+reaches a surface, the first thing to test is a per-tau shift fitted on the
+calibration window, the quantile version of the reliability table.
+
 **ANSWERED 2026-09-27 (RESULTS):** per-family re-run at T = 2025-09-26 on ADR 193's window. No interference: the six-task model covers all ten `terminal` heads (10/10 in the calibration window, 10/10 out of sample); a `terminal`-only model does worse in window (7/10). The 6/10 was a fixed-split result. Original text:
 
 **Open question this raises and does not answer:** why the `terminal` head
@@ -1274,9 +1284,22 @@ it, and this measurement is why that rule is absolute rather than a default.
 **What is shipped instead.** The modal says it in plain terms: "Use these to
 rank signals, not as exact odds." Honest, and not a fix.
 
-**Ideas, none tested.** A recency-weighted calibration sample that still
-never touches the forward log. Conditioning the reliability table on a
-regime feature such as the ADR 176 breadth reading, which is already
+**Tested 2026-12-21 (RESULTS), and refuted:** a recency-weighted
+calibration sample (half-lives 30 and 60 days), a table split on the ADR
+176 breadth reading, and a table split by side. Over 152 weekly anchors
+none beats production in either half of 2024-2026: recency trades the
+average gap for weekly noise, and both splits pay more in sample than they
+explain. **What the same run found instead:** about half the long-side gap a
+reader sees is how a signal is counted. The table weights each cluster
+once, and a cluster is a run of overlapping signals on one ticker; counted
+per signal, the long-side gap is +9.0 points against +4.0 per cluster,
+because fires inside long runs on a falling stock reach +3% less often. A table fitted per signal brings the long gap to about +/-1 point
+per signal and costs 0.002 to 0.004 of cluster-weighted Brier. Which rate
+to publish is open in DECISIONS.md.
+
+**Ideas, before 2026-12-21.** A recency-weighted calibration sample that
+still never touches the forward log. Conditioning the reliability table on
+a regime feature such as the ADR 176 breadth reading, which is already
 computed and already known to separate. Publishing the trailing realised
 rate beside the model's number so a reader can see the gap themselves.
 

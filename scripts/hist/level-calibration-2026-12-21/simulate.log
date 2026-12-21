@@ -1,0 +1,165 @@
+simulated 2024-01-06
+simulated 2024-04-06
+simulated 2024-07-06
+simulated 2024-10-05
+simulated 2025-01-04
+simulated 2025-04-05
+simulated 2025-07-05
+simulated 2025-10-04
+simulated 2026-01-03
+simulated 2026-04-04
+simulated 2026-07-04
+simulated 2026-10-03
+
+POOLED at T=A against production's own tables: max |diff| 3.33e-16
+
+p_touch_2, all sides
+             brier             ece             gap         mean_abs_weekly_gap        
+half            H1      H2      H1      H2      H1      H2                  H1      H2
+arm                                                                                   
+BREADTH     0.2305  0.2085  0.0502  0.0254  0.0437  0.0180              0.0896  0.0589
+POOLED      0.2288  0.2081  0.0346  0.0248  0.0326  0.0197              0.0827  0.0580
+RECENCY_30  0.2291  0.2086  0.0300  0.0240  0.0271  0.0162              0.0849  0.0596
+RECENCY_60  0.2287  0.2083  0.0319  0.0257  0.0303  0.0187              0.0837  0.0587
+SIDE        0.2321  0.2088  0.0438  0.0264  0.0354  0.0190              0.0859  0.0593
+UNWEIGHTED  0.2309  0.2114  0.0573  0.0606 -0.0573 -0.0606              0.0944  0.0764
+
+p_touch_3, all sides
+             brier             ece             gap         mean_abs_weekly_gap        
+half            H1      H2      H1      H2      H1      H2                  H1      H2
+arm                                                                                   
+BREADTH     0.2351  0.2291  0.0532  0.0219  0.0465  0.0163              0.1028  0.0672
+POOLED      0.2329  0.2284  0.0333  0.0212  0.0308  0.0192              0.0913  0.0651
+RECENCY_30  0.2334  0.2288  0.0285  0.0222  0.0241  0.0157              0.0941  0.0671
+RECENCY_60  0.2329  0.2285  0.0318  0.0224  0.0280  0.0182              0.0937  0.0655
+SIDE        0.2366  0.2299  0.0410  0.0264  0.0353  0.0197              0.0962  0.0666
+UNWEIGHTED  0.2349  0.2321  0.0547  0.0624 -0.0547 -0.0624              0.0946  0.0851
+
+p_touch_5, all sides
+             brier             ece             gap         mean_abs_weekly_gap        
+half            H1      H2      H1      H2      H1      H2                  H1      H2
+arm                                                                                   
+BREADTH     0.1741  0.1994  0.0381  0.0157  0.0328  0.0080              0.0910  0.0682
+POOLED      0.1729  0.1987  0.0259  0.0160  0.0169  0.0147              0.0827  0.0655
+RECENCY_30  0.1738  0.1990  0.0201  0.0220  0.0130  0.0097              0.0861  0.0689
+RECENCY_60  0.1733  0.1987  0.0227  0.0209  0.0157  0.0125              0.0851  0.0658
+SIDE        0.1753  0.2002  0.0305  0.0199  0.0194  0.0141              0.0858  0.0662
+UNWEIGHTED  0.1747  0.2014  0.0393  0.0509 -0.0393 -0.0509              0.0805  0.0807
+
+p_touch_10, all sides
+             brier             ece             gap         mean_abs_weekly_gap        
+half            H1      H2      H1      H2      H1      H2                  H1      H2
+arm                                                                                   
+BREADTH     0.1049  0.1322  0.0251  0.0155  0.0214  0.0008              0.0770  0.0582
+POOLED      0.1045  0.1313  0.0181  0.0086  0.0093  0.0064              0.0736  0.0570
+RECENCY_30  0.1045  0.1324  0.0147  0.0149  0.0069  0.0034              0.0727  0.0601
+RECENCY_60  0.1045  0.1317  0.0168  0.0117  0.0091  0.0049              0.0732  0.0583
+SIDE        0.1052  0.1331  0.0180  0.0115  0.0109  0.0061              0.0756  0.0578
+UNWEIGHTED  0.1047  0.1329  0.0197  0.0320 -0.0155 -0.0320              0.0704  0.0661
+
+p_adverse_3, all sides
+             brier             ece             gap         mean_abs_weekly_gap        
+half            H1      H2      H1      H2      H1      H2                  H1      H2
+arm                                                                                   
+BREADTH     0.2209  0.2302  0.0424  0.0472 -0.0351 -0.0472              0.0952  0.0778
+POOLED      0.2202  0.2300  0.0431  0.0455 -0.0431 -0.0455              0.0937  0.0776
+RECENCY_30  0.2202  0.2289  0.0367  0.0385 -0.0326 -0.0366              0.0920  0.0747
+RECENCY_60  0.2199  0.2292  0.0372  0.0418 -0.0372 -0.0418              0.0922  0.0742
+SIDE        0.2224  0.2312  0.0505  0.0508 -0.0430 -0.0477              0.0957  0.0800
+UNWEIGHTED  0.2196  0.2313  0.0402  0.0489  0.0402  0.0489              0.1028  0.0942
+
+p_adverse_5, all sides
+             brier             ece             gap         mean_abs_weekly_gap        
+half            H1      H2      H1      H2      H1      H2                  H1      H2
+arm                                                                                   
+BREADTH     0.1374  0.1627  0.0268  0.0315 -0.0222 -0.0315              0.0735  0.0607
+POOLED      0.1368  0.1627  0.0286  0.0289 -0.0286 -0.0289              0.0711  0.0617
+RECENCY_30  0.1374  0.1618  0.0220  0.0261 -0.0192 -0.0242              0.0716  0.0594
+RECENCY_60  0.1369  0.1620  0.0234  0.0274 -0.0234 -0.0272              0.0709  0.0595
+SIDE        0.1385  0.1629  0.0289  0.0307 -0.0289 -0.0302              0.0724  0.0611
+UNWEIGHTED  0.1362  0.1640  0.0180  0.0320  0.0163  0.0320              0.0788  0.0762
+
+p_touch_3 by side
+                   brier             gap        
+half                  H1      H2      H1      H2
+side  arm                                       
+long  BREADTH     0.2341  0.2228  0.0562  0.0373
+      POOLED      0.2331  0.2222  0.0389  0.0404
+      RECENCY_30  0.2329  0.2222  0.0265  0.0363
+      RECENCY_60  0.2326  0.2222  0.0326  0.0393
+      SIDE        0.2382  0.2241  0.0420  0.0354
+      UNWEIGHTED  0.2350  0.2233 -0.0558 -0.0462
+short BREADTH     0.2359  0.2342  0.0391 -0.0008
+      POOLED      0.2327  0.2335  0.0245  0.0019
+      RECENCY_30  0.2338  0.2342  0.0223 -0.0009
+      RECENCY_60  0.2332  0.2336  0.0245  0.0010
+      SIDE        0.2353  0.2345  0.0301  0.0070
+      UNWEIGHTED  0.2347  0.2392 -0.0538 -0.0755
+
+DECISION RULE (pre-registered)
+  RECENCY_30  H1: p_touch_3 Brier lower False, |weekly gap| lower False, six-field Brier not higher False
+  RECENCY_30  H2: p_touch_3 Brier lower False, |weekly gap| lower False, six-field Brier not higher False
+  RECENCY_30  -> does not beat POOLED
+  RECENCY_60  H1: p_touch_3 Brier lower False, |weekly gap| lower False, six-field Brier not higher False
+  RECENCY_60  H2: p_touch_3 Brier lower False, |weekly gap| lower False, six-field Brier not higher True
+  RECENCY_60  -> does not beat POOLED
+  BREADTH     H1: p_touch_3 Brier lower False, |weekly gap| lower False, six-field Brier not higher False
+  BREADTH     H2: p_touch_3 Brier lower False, |weekly gap| lower False, six-field Brier not higher False
+  BREADTH     -> does not beat POOLED
+  SIDE        H1: p_touch_3 Brier lower False, |weekly gap| lower False, six-field Brier not higher False
+  SIDE        H2: p_touch_3 Brier lower False, |weekly gap| lower False, six-field Brier not higher False
+  SIDE        -> does not beat POOLED
+
+UNWEIGHTED, pre-registered 2026-12-21 after the weighting gap was seen and before
+its numbers were: lower per-signal Brier and weekly gap for p_touch_3 in both halves,
+and cluster-weighted Brier no more than 0.001 above POOLED in either half.
+  H1: per-signal Brier 0.2269 vs 0.2329, per-signal weekly gap 0.0902 vs 0.1148, cluster Brier 0.2349 vs 0.2329 -> False
+  H2: per-signal Brier 0.2337 vs 0.2390, per-signal weekly gap 0.0703 vs 0.0867, cluster Brier 0.2321 vs 0.2284 -> False
+  UNWEIGHTED -> does not beat POOLED
+
+p_touch_3 per signal, by side
+                 brier_per_signal         gap_per_signal        
+half                           H1      H2             H1      H2
+side  arm                                                       
+long  BREADTH              0.2408  0.2381         0.0988  0.0957
+      POOLED               0.2385  0.2378         0.0811  0.0983
+      RECENCY_30           0.2363  0.2374         0.0710  0.0947
+      RECENCY_60           0.2371  0.2377         0.0759  0.0975
+      SIDE                 0.2445  0.2392         0.0845  0.0924
+      UNWEIGHTED           0.2321  0.2286        -0.0133  0.0121
+short BREADTH              0.2328  0.2405         0.0842  0.0480
+      POOLED               0.2287  0.2400         0.0702  0.0506
+      RECENCY_30           0.2290  0.2406         0.0675  0.0477
+      RECENCY_60           0.2289  0.2400         0.0699  0.0496
+      SIDE                 0.2313  0.2414         0.0760  0.0565
+      UNWEIGHTED           0.2230  0.2375        -0.0073 -0.0261
+
+TERMINAL coverage by anchor: heads within 0.05 (of 10), mean |err|
+            ok  mean_abs_err     n
+anchor                            
+2024-01-06   5        0.0440  3529
+2024-04-06  10        0.0190  4603
+2024-07-06   7        0.0404  4949
+2024-10-05   6        0.0369  4725
+2025-01-04   7        0.0336  4192
+2025-04-05   4        0.0760  2962
+2025-07-05  10        0.0098  4487
+2025-10-04   9        0.0260  4434
+2026-01-03   4        0.0437  4976
+2026-04-04   8        0.0284  4347
+2026-07-04   8        0.0315  4370
+2026-10-03   6        0.0544  2620
+
+by head over the twelve anchors: mean err, anchors within tolerance
+                  mean_err  ok  anchors
+head                                   
+terminal_h10_q05    0.0082  10       12
+terminal_h10_q25    0.0092   7       12
+terminal_h10_q50   -0.0024   6       12
+terminal_h10_q75   -0.0304   5       12
+terminal_h10_q95   -0.0291  10       12
+terminal_h5_q05     0.0104  11       12
+terminal_h5_q25     0.0122   8       12
+terminal_h5_q50    -0.0056   9       12
+terminal_h5_q75    -0.0353   7       12
+terminal_h5_q95    -0.0254  11       12

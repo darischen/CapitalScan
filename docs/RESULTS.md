@@ -9383,3 +9383,90 @@ probabilities, with their recent stated-against-realised rows in the
 modal, tell a reader more than a single expected return whose level is
 off by a factor of four. `research.predict.expected_net_return` stays
 uncalled.
+
+## 2026-12-21 — No calibration layer fixes the level; half the long-side gap is how a signal is counted, and `terminal` fails at most anchors
+
+BACKLOG, "The shipped probabilities are level-biased" (two ideas never
+tested) and "The coverage gate watches a family the product does not
+display" (answered 2026-09-27 at one anchor). One harness for both:
+`scripts/hist/level-calibration-2026-12-21/`, read-only on the workstation
+copy (bars to 2026-12-18). Arms, metrics and the decision rule were fixed
+in the script's docstring before any number was read.
+
+**Design.** Production's refit (`fit_and_calibrate`, ADR 193's window)
+anchored quarterly, 2024-01-06 to 2026-10-03, twelve fits. Each model's
+raw probabilities serve the thirteen weekly anchors of its quarter:
+calibrate on the 180 days ending T-5d, evaluate on T to T+6d, production's
+leakage structure with a staler model. Raw probabilities are identical
+across arms, so a difference is the calibration layer alone. At every
+anchor the POOLED arm reproduces production's own calibrated values to
+3.3e-16. 152 weeks with resolved events, 50,194 evaluated `p_touch_3` rows. H1 is the weeks
+before 2025-07-01, H2 from it.
+
+**The four pre-registered arms all lose to production.** `p_touch_3`,
+cluster-weighted as the rule specified:
+
+| arm | Brier H1 / H2 | mean \|weekly gap\| H1 / H2 | gap H1 / H2 |
+|---|---|---|---|
+| POOLED (production) | **0.2329 / 0.2284** | **0.0913 / 0.0651** | +0.031 / +0.019 |
+| RECENCY_30 | 0.2334 / 0.2288 | 0.0941 / 0.0671 | +0.024 / +0.016 |
+| RECENCY_60 | 0.2329 / 0.2285 | 0.0937 / 0.0655 | +0.028 / +0.018 |
+| BREADTH (split at 0.68) | 0.2351 / 0.2291 | 0.1028 / 0.0672 | +0.047 / +0.016 |
+| SIDE (long, short) | 0.2366 / 0.2299 | 0.0962 / 0.0666 | +0.035 / +0.020 |
+
+Recency weighting lowers the average gap and raises the weekly one: it
+trades bias for noise and gains nothing on Brier. Both splits lose on
+every measure, ADR 199's finding again: half the sample per table costs
+more than the split explains. On the other five fields recency is mixed:
+it helps the adverse heads a little in H2 (`p_adverse_3` 0.2300 to 0.2289)
+and ties or loses on the `p_touch` heads, so the six-field mean Brier moves
+by less than 0.0002 either way.
+
+**Exploratory, and the reason for the arm below.** The forward log shows
+longs stated 10 to 26 points above realised every month from August to
+November 2026, counted per signal. The simulated gap above is far smaller
+because the harness, like production, weights each cluster once
+(`core.folds.cluster_weights`: `cluster_id` groups overlapping signals on
+one ticker, a stock that keeps firing as it falls). Counted per signal,
+POOLED's long-side gap over the whole period is **+9.0 points** against
++4.0 per cluster, and 2024Q4 reads +22.0 against +17.7. Signals inside long
+runs on one ticker reach +3% less often (49.1% per signal, 55.0% per
+cluster), so a table fitted on cluster weights states a run's rate to every
+fire in it, and the site publishes every fire.
+
+**A per-signal table, pre-registered after that gap was seen and before its
+numbers were:** the reliability table fitted with every row counted once
+(`n_eff` would stay per cluster for the interval). Rule: lower per-signal
+Brier and weekly gap for `p_touch_3` in both halves, and cluster-weighted
+Brier no more than 0.001 above POOLED.
+
+| `p_touch_3` | POOLED | per-signal table |
+|---|---|---|
+| per-signal Brier H1 / H2 | 0.2329 / 0.2390 | **0.2269 / 0.2337** |
+| per-signal weekly gap H1 / H2 | 0.1148 / 0.0867 | **0.0902 / 0.0703** |
+| long gap per signal H1 / H2 | +0.081 / +0.098 | **-0.013 / +0.012** |
+| short gap per signal H1 / H2 | +0.070 / +0.051 | **-0.007 / -0.026** |
+| cluster-weighted Brier H1 / H2 | **0.2329 / 0.2284** | 0.2349 / 0.2321 |
+
+**By the rule it fails**, on the cluster-weighted Brier (+0.0020 and
++0.0037). What it shows is a choice, not a fix: the two ways of counting
+disagree by 5 to 10 points, production publishes the per-cluster rate, and
+a reader, the forward log and the modal's trailing realised rate all count
+signals. A narrower idea, untested: the fire's position in its run
+(`seq_in_cluster`) as a feature, if it can be known when the signal fires. Recorded in DECISIONS.md Open items for the owner.
+
+**`terminal` misses tolerance at ten of twelve anchors.** Coverage of the
+ten heads on each model's own quarter, within 0.05, cluster-weighted:
+
+| anchor | 2024-01 | 04 | 07 | 10 | 2025-01 | 04 | 07 | 10 | 2026-01 | 04 | 07 | 10 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| heads | 5 | 10 | 7 | 6 | 7 | 4 | 10 | 9 | 4 | 8 | 8 | 6 |
+
+Mean 7.0 of 10. The failure has one shape: the upper quantiles sit too low
+(mean coverage error q75 -0.030 at 10 days and -0.035 at 5, q95 -0.029 and
+-0.025), and the lower ones slightly high (+0.008 to +0.012), so realised
+returns land above the fan more often than it says. The 2026-09-27 run's
+10/10 came from an anchor (2025-09-26) beside this run's 9/10 at
+2025-10-04: one good quarter, not a cured family. Nothing displays the fan
+(ADR 172), so no reader sees it.
+

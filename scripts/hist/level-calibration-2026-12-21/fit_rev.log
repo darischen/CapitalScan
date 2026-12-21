@@ -1,0 +1,28 @@
+db localhost/capitalscan, last signal_date 2026-12-18
+
+=== anchor 2026-10-03 ===
+  n_train 149,680  n_calibrate 8,542  steps [785, 702, 604]
+  scored frame 2026-04-01..2026-12-18: 11,448 rows (FrameReport(rows=11448, dropped_etf=1352, dropped_missing_sector=0, dropped_no_label=9790, dropped_untrained_type=0, dropped_no_breadth=0))
+  terminal 6/10 within 0.05, mean |err| 0.0544
+
+=== anchor 2026-07-04 ===
+--- restarted 09:49Z after the memory reaper stopped the first run mid-anchor
+db localhost/capitalscan, last signal_date 2026-12-18
+2026-10-03: present, skipped
+
+=== anchor 2026-07-04 ===
+  n_train 144,893  n_calibrate 9,184  steps [821, 712, 757]
+  scored frame 2025-12-31..2026-10-09: 14,077 rows (FrameReport(rows=14077, dropped_etf=1480, dropped_missing_sector=0, dropped_no_label=10476, dropped_untrained_type=0, dropped_no_breadth=0))
+  terminal 8/10 within 0.05, mean |err| 0.0315
+
+=== anchor 2026-04-04 ===
+  n_train 139,898  n_calibrate 9,552  steps [708, 687, 567]
+  scored frame 2025-10-01..2026-07-10: 14,331 rows (FrameReport(rows=14331, dropped_etf=1481, dropped_missing_sector=0, dropped_no_label=10593, dropped_untrained_type=0, dropped_no_breadth=0))
+  terminal 8/10 within 0.05, mean |err| 0.0284
+
+=== anchor 2026-01-03 ===
+  n_train 135,538  n_calibrate 9,015  steps [737, 666, 823]
+  scored frame 2025-07-02..2026-04-10: 14,575 rows (FrameReport(rows=14575, dropped_etf=1466, dropped_missing_sector=0, dropped_no_label=10310, dropped_untrained_type=0, dropped_no_breadth=0))
+  terminal 4/10 within 0.05, mean |err| 0.0437
+2025-10-04: started by the forward process, stopping
+=== FIT DONE ===
