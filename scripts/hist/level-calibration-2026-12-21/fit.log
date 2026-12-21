@@ -1,0 +1,46 @@
+db localhost/capitalscan, last signal_date 2026-12-18
+
+=== anchor 2024-01-06 ===
+  n_train 105,216  n_calibrate 5,670  steps [532, 532, 639]
+  scored frame 2023-07-05..2024-04-12: 9,760 rows (FrameReport(rows=9760, dropped_etf=1432, dropped_missing_sector=0, dropped_no_label=7815, dropped_untrained_type=0, dropped_no_breadth=0))
+  terminal 5/10 within 0.05, mean |err| 0.0440
+
+=== anchor 2024-04-06 ===
+  n_train 108,261  n_calibrate 5,817  steps [548, 588, 657]
+  scored frame 2023-10-04..2024-07-12: 11,200 rows (FrameReport(rows=11200, dropped_etf=1475, dropped_missing_sector=0, dropped_no_label=9032, dropped_untrained_type=0, dropped_no_breadth=0))
+  terminal 10/10 within 0.05, mean |err| 0.0190
+
+=== anchor 2024-07-06 ===
+  n_train 111,046  n_calibrate 8,019  steps [562, 545, 674]
+  scored frame 2024-01-03..2024-10-11: 13,586 rows (FrameReport(rows=13586, dropped_etf=1427, dropped_missing_sector=0, dropped_no_label=10603, dropped_untrained_type=0, dropped_no_breadth=0))
+  terminal 7/10 within 0.05, mean |err| 0.0404
+
+=== anchor 2024-10-05 ===
+  n_train 114,235  n_calibrate 9,576  steps [587, 570, 754]
+  scored frame 2024-04-03..2025-01-10: 14,798 rows (FrameReport(rows=14798, dropped_etf=1475, dropped_missing_sector=0, dropped_no_label=11897, dropped_untrained_type=0, dropped_no_breadth=0))
+  terminal 6/10 within 0.05, mean |err| 0.0369
+
+=== anchor 2025-01-04 ===
+  n_train 118,830  n_calibrate 9,751  steps [610, 592, 739]
+  scored frame 2024-07-03..2025-04-11: 14,585 rows (FrameReport(rows=14585, dropped_etf=1504, dropped_missing_sector=0, dropped_no_label=10952, dropped_untrained_type=0, dropped_no_breadth=0))
+  terminal 7/10 within 0.05, mean |err| 0.0336
+
+=== anchor 2025-04-05 ===
+  n_train 123,666  n_calibrate 8,771  steps [649, 617, 769]
+  scored frame 2024-10-02..2025-07-11: 12,388 rows (FrameReport(rows=12388, dropped_etf=1515, dropped_missing_sector=0, dropped_no_label=10537, dropped_untrained_type=0, dropped_no_breadth=0))
+  terminal 4/10 within 0.05, mean |err| 0.0760
+
+=== anchor 2025-07-05 ===
+  n_train 128,829  n_calibrate 6,951  steps [519, 642, 756]
+  scored frame 2025-01-01..2025-10-10: 12,221 rows (FrameReport(rows=12221, dropped_etf=1568, dropped_missing_sector=0, dropped_no_label=9472, dropped_untrained_type=0, dropped_no_breadth=0))
+  terminal 10/10 within 0.05, mean |err| 0.0098
+
+=== anchor 2025-10-04 ===
+  n_train 132,746  n_calibrate 7,357  steps [672, 672, 752]
+  scored frame 2025-04-02..2026-01-09: 12,728 rows (FrameReport(rows=12728, dropped_etf=1550, dropped_missing_sector=0, dropped_no_label=10365, dropped_untrained_type=0, dropped_no_breadth=0))
+  terminal 9/10 within 0.05, mean |err| 0.0260
+2026-01-03: present, skipped
+2026-04-04: present, skipped
+2026-07-04: present, skipped
+2026-10-03: present, skipped
+=== FIT DONE ===
