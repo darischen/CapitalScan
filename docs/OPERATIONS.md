@@ -3195,3 +3195,72 @@ must still land on the daily bar. Its first run after this change re-adjusts
 2026-02-02 and 07-10, CBSH 2026-11-27 (BACKLOG, closed). Its `runs.notes`
 count of days "left as stored" drops with it, because days whose bars sat
 inside the daily range at 1.0 are no longer counted there.
+
+## CBSH's stock dividends Yahoo never applied (repaired 2026-12-21)
+
+**Symptom.** Found while checking PR #228's history guard against live
+data: CBSH's daily bars read 54.16 on 2026-11-27 and 51.1714 on 11-30, a
+5.5% fall that peers did not share.
+
+**Cause.** Commerce Bancshares pays a 5% stock dividend every December.
+Yahoo listed the 2026 one (record date 12-01) when the 12-01 nightly ran,
+so that run recorded the split and wrote 11-30 adjusted (53.73 / 1.05).
+By the 12-02 premarket Yahoo had dropped it: no 2026 entry in its split
+list, its history unadjusted, and its 11-30 row empty (prices NaN, volume
+0), the fault IESC showed in August. The 12-02 full re-fetch wrote that
+unadjusted history over everything before 11-30. `reconcile_daily_splits`
+and the quarantine read 1.05 as too close to 1.0 to decide.
+
+**It was not the only one.** Yahoo's list also lacks 2010, 2011, 2016,
+2017, 2019, 2022 and 2023. Against the median overnight gap of eleven
+regional banks (CFR, ZION, KEY, RF, FITB, HBAN, MTB, BOKF, FHN, WAL, CMA),
+the stored history fell about 5 points more than peers at the open on
+2010-12-02, 2011-11-28, 2016-11-30, 2017-11-29, 2019-12-02 and 2022-12-01
+(-4.4 to -6.0), and by about 1 at every dividend Yahoo does record. 2023
+read -1.1: Yahoo's prices carry that one though its list does not. The
+company confirms each year: the 2026 release, a Form 8937 for each of
+2015-2025, the FY2011 10-K's "18th consecutive" 5% stock dividend, and a
+Form 4 with the 2011-11-28 ex-date.
+
+**Repair, 2026-12-21 03:18 to 03:27 PST on `wivie`, under the nightly
+lock** (`split_seam_repair_20261221T1118Z_cbsh`, owner-approved). Saved
+first to `~/backups/cbsh-split-repair-2026-12-21/` (CBSH's `bars`,
+`bars_5m` and `corporate_actions`). One transaction, rolled back first as a
+dry run on the workstation copy and on `wivie`:
+
+- Daily bars before each of the seven steps divided by 1.05 and volume
+  multiplied, each row once by the compounded factor: 5,316 rows. The
+  2026 step sits at 11-30, the first stored row already adjusted.
+- 5-minute bars before 11-30 divided by 1.05: 2,369 rows. Yahoo's own
+  5-minute series holds the same seam (fetched 12-13, 11-27 on 1.0000 of
+  the unadjusted daily bar and 11-30 on 1.0000 of the adjusted one), and
+  `to_current_scale` applies only splits after `fetched_on`.
+- Eight dividends recorded in `corporate_actions` (the six steps and
+  2023), so market cap scales filed shares the same way as prices.
+- One `split_seam_hand_repaired` row per step, with its evidence.
+- 9 CBSH predictions since 11-30 excluded (`split_corrupt_bars`, ADR 210).
+
+Then `cscan add-ticker CBSH --ship`. PR #228's guard kept every corrected
+row: it read the stored closes at 0.7107 to 0.9524 of Yahoo's, exactly
+1/1.05 to the number of dividends Yahoo lacks after each day, and wrote
+only Yahoo's 14 rows from 12-01. Indicators, 67 quarters of universe and
+2,267 events rebuilt, the harness passed, 63 events only the fake falls
+produced were deleted, and serving received the corrected history. The
+hourly repair then divided 498 CBSH bars. 2026-08-24's seven hourly bars,
+which it could not confirm because none reaches the daily low, were
+divided by hand under the same run.
+
+**Verified.** No step of 2.5 points or more below peers remains at any
+CBSH dividend; the four left (2008, 2009, 2020, 2021, -2.7 to -3.8) sit on
+recorded dividends and are market moves. 282 of 286 hourly days since
+2024-12 agree with the daily bar within 0.5%, and the other three miss
+only the daily low. 5-minute bars sit on 1.0000 of the daily ones from
+11-24 to 12-02. Serving and research read the same closes.
+
+**What to expect from here.** The monthly vendor audit lists CBSH under
+"Yahoo's side" from 2027-01-03, with spans at 0.7107 to 0.9524: correct,
+like EMBJ and LBRDA. `add-ticker CBSH` keeps the stored rows. If Yahoo
+re-lists the dividends and re-adjusts, the spans go to 1.0 and nothing
+needs doing. BACKLOG has the general hazard: any ticker that pays small
+stock dividends can carry the same unseen steps.
+

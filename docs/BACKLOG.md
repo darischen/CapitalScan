@@ -62,20 +62,23 @@ pull to "keep it in sync" is the mistake.
 
 ## Open
 
-### CBSH's daily history sits on two scales at its 2026 stock dividend (found 2026-12-21)
+### Yahoo's split list misses stock dividends, and no check sees a 5% step (found 2026-12-21)
 
-CBSH's 1.05 of 2026-12-01 is in `corporate_actions`, and `bars` reads
-54.16 on 11-27, then **51.1714 on 11-30**, then 49.92 on 12-01. The 11-30
-row is 53.73 / 1.05, written by the 12-01 nightly; every row before it
-came from the 12-02 full re-fetch on Yahoo's unadjusted scale (52.87 on
-11-20, matching Yahoo). Yahoo now lists no 2026 split for CBSH (its last
-is 2025-12-02) and serves no 11-30 row, so the vendor audit cannot see
-the step: the earlier day has a Yahoo row, and 1.05 sits under its 15%
-seam floor. A fake 5.5% fall on 11-30 in a series that is otherwise
-unadjusted for the dividend. Needs the owner: divide the rows before 11-30
-by 1.05 (the project's convention for a recorded split), or set 11-30 back
-on Yahoo's scale and treat the 2026 dividend as Yahoo does. Either is a
-hand repair with a ledger row.
+CBSH paid a 5% stock dividend every year, and Yahoo's split list lacks eight
+of them; six left a fake ~5% fall in `bars` that stood for up to sixteen
+years (repaired 2026-12-21, Closed below). Nothing in the pipeline could
+see it: the vendor audit compares against Yahoo, which carries the same
+gap, and its seam check never matches a step under 15%; the large-move
+validation starts far above 5%; `reconcile_daily_splits` and
+`split_looks_unapplied` treat ratios within 0.15 of 1.0 as undecidable.
+
+What found it: each overnight gap set against the median gap of eleven
+regional-bank peers. A real 5% dividend left unadjusted reads about -4.8
+points; an applied one about 0, with noise near 1 point. Any other ticker
+that pays small stock dividends can carry the same steps. A check would
+need a peer set per ticker and an independent record of the dividend
+(SEC 8-K or the company's own release), because Yahoo's is the record that
+failed. Not built.
 
 ### Two hourly bars carry a stale vendor print (found 2026-12-08)
 
@@ -1388,6 +1391,24 @@ broker APIs move, and the Schwab API is itself the successor to TD
 Ameritrade's.
 
 ## Closed, refuted or answered — do not reopen
+
+### ~~CBSH's daily history sits on two scales at its stock dividends~~ REPAIRED 2026-12-21 (owner)
+
+Found while closing the split bugs: CBSH read 54.16 on 2026-11-27, then
+51.1714 on 11-30. Yahoo listed CBSH's 1.05 of 2026-12-01 on the day of the
+12-01 nightly, which wrote 11-30 adjusted, and by the 12-02 premarket had
+dropped it: its list now ends at 2025-12-02, its history is unadjusted,
+and its 11-30 row is empty (prices NaN, volume 0), the IESC fault. Set
+against peer banks, the stored history held the same unadjusted step at
+six more ex-dates. The company's own records confirm every dividend (2026
+release, Form 8937 for 2015-2025, FY2011 10-K's "18th consecutive").
+
+The owner chose the full repair and the exclusion of every prediction on
+the seam. Daily bars before each step divided by 1.05 (5,316 rows),
+5-minute bars before 11-30 too (2,369), eight dividends recorded in
+`corporate_actions`, 9 predictions excluded, then `add-ticker CBSH --ship`
+and the hourly repair. OPERATIONS.md, "CBSH's stock dividends Yahoo never
+applied".
 
 ### ~~`add-ticker`'s own history fetch has no coverage check~~ FIXED 2026-12-21
 
