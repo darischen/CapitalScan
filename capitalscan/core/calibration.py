@@ -33,6 +33,13 @@ selloff fires hundreds at once and they resolve together. `n` counts rows,
 interval sized on `n` is too narrow by exactly the factor invariant 8
 exists to catch.
 
+**The rate counts signals; the interval counts runs** (ADR 220). A run of
+overlapping signals on one ticker lasts as long as the stock keeps falling,
+so its length is set by its outcome. Until 2026-12-21 the rate carried the
+cluster weights too, and each run counting once stated the bounces' rate
+(about 55% for 2024-2026 longs) to every signal (which reached 49%).
+`rate_weights` defaults to every signal once; `weights` still size `n_eff`.
+
 **Isotonic pooling (PAVA) before anything is published.** Raw bucket rates
 wobble; a reader seeing decile 7 above decile 8 loses the plot, and there is
 no mechanism by which a higher prediction should mean a lower outcome.
@@ -114,20 +121,23 @@ DEFAULT_BUCKETS = 10
 #: So the ordering is the durable part and the level is not, and the caveat
 #: says which way the level leans instead of a fixed direction.
 #:
+#: 2026-12-21 (ADR 220): the rate now counts every signal, which removes
+#: the part of the high reading that came from weighting each run once.
+#: The market's swing remains, so the caveat keeps the lean.
+#:
 #: Saying so is the point. A number carrying an interval that has been
 #: measured to miss reads as more trustworthy than one that admits it,
 #: which is the worse failure. -> RESULTS.md 2026-09-08, BACKLOG 2026-09-27.
 MODEL_CAVEAT = (
-    "Use these to rank signals, not as exact odds. The model recalibrates "
-    "weekly on the last six months, so when the market cools the stated "
-    "chance runs high, and when it heats up it runs low. Measured against "
-    "live results on 2026-09-27: about 7 points high, with the ranking "
-    "intact across every band. How often any signal reaches +3% has ranged "
-    "from 37% to 65% month to month over the past year, more than the "
-    "model's whole edge, so the interval is a lower bound on the true "
-    "uncertainty, and coverage decays with distance from the training "
-    "window. Advisory only: this states what historically followed signals "
-    "like this one, not what will happen."
+    "Use these to rank signals, not as exact odds. Recalibrated weekly on "
+    "the last six months. From the 2026-12-26 refit each chance counts "
+    "every past signal once; before that, longs read about 8 to 10 points "
+    "high. The level still leans with the market: it runs high when the "
+    "market cools and runs low when it heats up. The monthly +3% rate has "
+    "swung from 37% to 65%, more than the model's whole edge, so the "
+    "interval is a lower bound and coverage fades with distance from the "
+    "training window. Advisory only: this states what historically followed "
+    "signals like this one, not what will happen."
 )
 
 
@@ -363,24 +373,26 @@ class ReliabilityTable:
 
 
 def _pool_adjacent_violators(
-    blocks: list[tuple[float, float, float]],
-) -> list[tuple[float, float, float]]:
-    """PAVA over `(sum_w, sum_w2, sum_wy)` blocks, merging on rate order.
+    blocks: list[tuple[float, float, float, float]],
+) -> list[tuple[float, float, float, float]]:
+    """PAVA over `(sum_w, sum_w2, sum_r, sum_ry)` blocks, merging on rate order.
 
-    Sums are pooled rather than rates averaged, so a merged block's `n_eff`
-    reflects the combined sample. Averaging the two rates instead would
-    keep each block's original width and understate the uncertainty that
-    caused the merge in the first place.
+    `w` are the interval's weights and `r` the rate's (ADR 220), so the
+    order merged on is the published rate, `sum_ry / sum_r`. Sums are pooled
+    rather than rates averaged, so a merged block's `n_eff` reflects the
+    combined sample. Averaging the two rates instead would keep each block's
+    original width and understate the uncertainty that caused the merge in
+    the first place.
     """
-    out: list[tuple[float, float, float]] = []
+    out: list[tuple[float, float, float, float]] = []
     for blk in blocks:
         out.append(blk)
         while len(out) >= 2:
-            w1, q1, y1 = out[-2]
-            w2, q2, y2 = out[-1]
-            if w1 <= 0 or w2 <= 0 or (y1 / w1) <= (y2 / w2):
+            w1, q1, r1, y1 = out[-2]
+            w2, q2, r2, y2 = out[-1]
+            if r1 <= 0 or r2 <= 0 or (y1 / r1) <= (y2 / r2):
                 break
-            out[-2:] = [(w1 + w2, q1 + q2, y1 + y2)]
+            out[-2:] = [(w1 + w2, q1 + q2, r1 + r2, y1 + y2)]
     return out
 
 
@@ -391,6 +403,7 @@ def build_reliability(
     weights: Sequence[float] | np.ndarray | None = None,
     n_buckets: int = DEFAULT_BUCKETS,
     alpha: float = 0.05,
+    rate_weights: Sequence[float] | np.ndarray | None = None,
 ) -> ReliabilityTable:
     """Fit the reliability table for one binary target.
 
@@ -399,9 +412,16 @@ def build_reliability(
             table cannot be applied to the wrong head without it showing.
         predicted: raw model probabilities, in [0, 1].
         realised: the 0/1 outcomes.
-        weights: cluster weights (`core.folds.cluster_weights`). Defaults
-            to equal, which is correct only when events are independent --
+        weights: cluster weights (`core.folds.cluster_weights`), which size
+            each bucket's interval through its Kish `n_eff`. Defaults to
+            equal, which is correct only when events are independent --
             they are not, so callers should pass them.
+        rate_weights: weights for each bucket's rate. **None counts every
+            signal once (ADR 220)**, which is what a published signal is
+            measured against. Passing the cluster weights rebuilds the
+            table as it was before 2026-12-21, for comparisons only: a run's
+            length is set by its outcome, so weighting each run once
+            states its bounces' rate to the signals that kept falling.
         n_buckets: requested equal-mass buckets. Fewer are returned when
             ties in `predicted` collapse edges, which is normal near a hard
             base rate and not an error.
@@ -419,9 +439,14 @@ def build_reliability(
     w = np.ones_like(p) if weights is None else np.asarray(weights, dtype=float)
     if w.shape != p.shape:
         raise ValueError(f"weights must share a length with predicted, got {w.shape} and {p.shape}")
+    r = np.ones_like(p) if rate_weights is None else np.asarray(rate_weights, dtype=float)
+    if r.shape != p.shape:
+        raise ValueError(
+            f"rate_weights must share a length with predicted, got {r.shape} and {p.shape}"
+        )
 
     ok = ~(np.isnan(p) | np.isnan(y))
-    p, y, w = p[ok], y[ok], w[ok]
+    p, y, w, r = p[ok], y[ok], w[ok], r[ok]
     if p.size and (p.min() < 0.0 or p.max() > 1.0):
         raise ValueError(f"predicted probabilities must lie in [0, 1], got [{p.min()}, {p.max()}]")
     if not np.isin(y, (0.0, 1.0)).all():
@@ -434,12 +459,14 @@ def build_reliability(
     edges[0], edges[-1] = -np.inf, np.inf
     idx = np.clip(np.searchsorted(edges, p, side="right") - 1, 0, len(edges) - 2)
 
-    raw: list[tuple[float, float, float]] = []
+    raw: list[tuple[float, float, float, float]] = []
     spans: list[tuple[float, float, int]] = []
     for k in range(len(edges) - 1):
         m = idx == k
-        wk = w[m]
-        raw.append((float(wk.sum()), float((wk**2).sum()), float((wk * y[m]).sum())))
+        wk, rk = w[m], r[m]
+        raw.append(
+            (float(wk.sum()), float((wk**2).sum()), float(rk.sum()), float((rk * y[m]).sum()))
+        )
         spans.append((float(edges[k]), float(edges[k + 1]), int(m.sum())))
 
     pooled = _pool_adjacent_violators(raw)
@@ -450,9 +477,9 @@ def build_reliability(
     # hide the very uncertainty that forced the merge.
     buckets: list[Bucket] = []
     k = 0
-    for sum_w, sum_w2, sum_wy in pooled:
+    for sum_w, sum_w2, sum_r, sum_ry in pooled:
         n_eff = (sum_w * sum_w / sum_w2) if sum_w2 > 0 else 0.0
-        p_hat = (sum_wy / sum_w) if sum_w > 0 else 0.0
+        p_hat = (sum_ry / sum_r) if sum_r > 0 else 0.0
         lo, hi = wilson_ci(p_hat * n_eff, n_eff, alpha=alpha) if n_eff > 0 else (0.0, 1.0)
         # Absorb this block's buckets first, so `n` can be pooled alongside
         # `n_eff`. Reporting a bucket's own row count beside the block's

@@ -278,6 +278,7 @@ with a fifth promotion check and a kill criterion of its own fixed in advance.
 | 217 | The workstation copies `wivie`'s research database once a week, unattended, after the weekly | **Decided 2026-12-13 (owner).** Task Scheduler on the workstation starts `cscan ws-refresh run` at logon and every two hours; a run starts once the week's weekly finishes (36 h grace), at most once a week. Nine steps, each resumable after a kill; a run from an earlier week starts over unless it reached the swap. Dump under `wivie`'s nightly lock in one snapshot with exact counts, zstd, `bars_5m` rows excluded. An old copy holding data `wivie` lacks is kept as `capitalscan_pre_refresh_<date>` with an attention file and a headless read-only Claude Code review; `cscan ws-refresh resolve` drops it. No migration. No `config_hash` move |
 | 218 | Yahoo's 5-minute bars are captured nightly into their own table, on `wivie` only | **Decided 2026-12-13 (owner).** Yahoo serves 5-minute bars for 60 days and no longer. `bars_5m` holds every active ticker's regular-session bars, 09:30 to 15:55 ET, about 112,000 rows a session, fetched by a `bars_5m` step after `bars_hourly`, which skips once the table holds the closed session's last bar, and by `cscan bars --5m`. A ticker with none gets Yahoo's whole 59 days. Prices are kept on the fetch day's scale with `fetched_on`, volume as traded, and `core.bars_5m.to_current_scale` applies later splits. Never synced, never backed up, and dumped without its rows to the workstation. The single copy is accepted. **Amended 2026-12-16 (owner):** the step captures the session before the last closed one, about 24 h after its close, because Yahoo's same-day 5-minute volume is provisional (NVDA 12-15: 1.98B shares stored, 255M settled). Migration `223e1aa23b0f`. No `config_hash` move |
 | 219 | Research and serving stay on the regular session while the overnight session stays small | **Provisional, decided 2026-12-16 (owner).** The 23/5 overnight session (21:00 to 04:00 ET, live 2026-12-06) traded about 0.9% of NMS share volume in August 2026. Every bar, quote and calendar stays on 09:30 to 16:00 ET, and no path reads overnight prints: stored daily highs and lows match the 5-minute session within $0.05 before and after the launch. Revisit at 5% overnight volume, overnight prints in Yahoo's daily or `regularMarket*` fields, a shift in opening gaps, or a longer `NYSE` calendar session. No code change. No migration. No `config_hash` move |
+| 220 | The reliability table publishes the per-signal rate; its interval keeps counting runs | **Decided 2026-12-21 (owner).** Each bucket's rate counts every signal once; its `n_eff`, and so its interval, keeps the cluster weights. A run of overlapping signals on one ticker lasts as long as the stock keeps falling, so weighting each run once stated the bounces' rate to every signal: longs read +8.1 and +9.8 points high per signal over 2024-2026, about +/-1 under the new rule. Amends ADR 174's implementation, not its text. No migration. No `config_hash` move. First published by the 2026-12-26 weekly refit |
 
 ---
 
@@ -4955,7 +4956,7 @@ that one logs whatever still gets through.
 
 | Item | Options | Current lean |
 |---|---|---|
-| **Which rate the reliability table publishes: per cluster or per signal** (2026-12-21, RESULTS, BACKLOG "The shipped probabilities are level-biased") | A: keep the table's rate cluster-weighted, as now: each run of overlapping signals on one ticker counts once. B: fit each bucket's rate with every signal counted once and keep the interval's `n_eff` per cluster, so invariant 8's honesty is unchanged. C: B for longs only | **Lean B.** Over 152 weekly anchors in 2024-2026 the per-signal table brings the long-side gap per signal from +8.1/+9.8 points to -1.3/+1.2 and lowers per-signal Brier in both halves (0.2329 to 0.2269, 0.2390 to 0.2337); it costs cluster-weighted Brier 0.0020 and 0.0037. A reader, the forward log and the modal's trailing realised rate all count signals, and ADR 174's text says the table "counts the realised rate" in each bucket while the code weights it. Every published probability moves, longs down by several points, and the modal's caveat would need rewording; no `config_hash` move, one weekly refit to adopt. Not built |
+| ~~**Which rate the reliability table publishes: per cluster or per signal**~~ (2026-12-21, RESULTS, BACKLOG "The shipped probabilities are level-biased") | A: keep the table's rate cluster-weighted. B: count every signal once in the rate, keep the interval's `n_eff` per cluster. C: B for longs only | **Resolved: B, owner 2026-12-21 (ADR 220).** "That might be my original intention with the model." |
 | ~~**Show `p_touch` conditional on the market's move**~~ (2026-09-29, BACKLOG 3c) | A: nothing; the transition error stays documented and unfixed. B: publish two or three scenario probabilities beside each long's `p_touch_3` ("S&P flat", "S&P −3% over the hold"), from a logistic layer on `logit(p)` plus the S&P's signed move, fitted on the calibration window. C: B, and suppress the unconditional number on longs | **Resolved: A, owner 2026-11-03.** Nothing ships and the transition error stays documented. The owner's reasons: nobody knows the market's next move, a better model cannot supply it (RESULTS 2026-09-29), and a trader already reads a long's odds as depending on the market. The lean had been B. No t-1 input forecasts the market (RESULTS 2026-09-29), so a better point estimate is not on offer; a conditional one is, and it is sourced, since the layer is fitted on history. Fitted on 2024-26 and applied to 2022, that layer halves the long-side transition bias. The evidence is one episode, 38 days, so B needs its own reliability check before it ships. Condition on the S&P only: scaling its move by each stock's beta or adding the Nasdaq's gains nothing (RESULTS 2026-11-03). Moves no `config_hash` |
 | ~~**Where the quarterly universe evaluation runs**~~ (2026-11-03, BACKLOG "No timer evaluates a new quarter's universe") | A: a step in the nightly chain, after `indicators`, that evaluates the latest completed quarter when the live generation has no rows for it. B: `monthly`, on the 1st at 03:00, evaluating the quarter that just ended | **Resolved: B, owner 2026-11-03.** Four evaluations a year belong in the monthly slot, and membership does not wait on earnings: the four rules read prices plus a share count, which moves 0.46% per filing at the median. Built the same day: `cscan monthly` evaluates the latest completed quarter when the live generation has no rows for it, then re-stamps `touch` events since the quarter's last day. It refuses while another job runs (ADR 060), and the unit retries hourly. The lean had been A. It runs at the first premarket after a quarter ends, on bars that run just re-fetched, and the same chain's `events` step stamps the new membership. A failed night retries the next night, where B waits a month. ADR 014 already makes the evaluation automatic, so only the slot is open. Moves no `config_hash` |
 | ~~**ADR 083's backups were never built, and its GitHub half no longer fits**~~ (2026-11-03, BACKLOG "Backups were never built") | A: ADR 083 as written: a nightly full dump to a second disk, 7 daily and 4 weekly, plus a monthly copy to a GitHub Release. B: a nightly dump of only what no rerun rebuilds, to a second machine: `predictions`, `signal_reports`, `runs`, `outcomes`, `poller_sessions`, `positions`, and hourly bars older than Yahoo's 730-day window. C: no backup, accepting the forward log is lost with the machine | **Resolved: B, to a folder on the Pi, owner 2026-11-04 (ADR 206).** Built the same day: `cscan backup`, daily at 16:30 PT, through a key whose forced command reaches only `~/backups/capitalscan`. The owner asked whether the three existing copies suffice: they cover losing one machine, and none is a snapshot. The lean had been B. The research database is 30 GB on 2026-11-03, 21 GB of it `events`, and all of that rebuilds from bars and code. A Release asset caps at 2 GiB a file and the repo is public, so A's monthly copy would publish the database. B is under 200 MB of table data today (`predictions` 115 MB, `signal_reports` 32 MB, `runs` 12 MB, `outcomes` 2 MB) plus 262,359 hourly bars Yahoo no longer serves, a count that grows every day. ADR 083 also leaned on Neon's point-in-time restore for serving, and serving has since moved to the Pi. No job backs up either database today. ADR 083 is pinned, so B needs an ADR of its own |
@@ -11731,3 +11732,70 @@ Sources:
 - Nasdaq, "U.S. Stock Trading Now Runs 23 Hours a Day, Five Days a Week", 2026-12-07: https://www.nasdaq.com/press-release/us-stock-trading-now-runs-23-hours-day-five-days-week-2026-12-07
 - SEC staff memo, overnight trading roundtable, 2026: https://www.sec.gov/files/2026_TM_Overnight_Trading_Roundtable_Memo_090926.pdf
 - NYSE, "Night Moves: What Trades and When in the Overnight Market": https://www.nyse.com/data-insights/night-moves-what-trades-and-when-in--the-overnight-market
+
+---
+
+## 220. The reliability table publishes the per-signal rate; its interval keeps counting runs
+
+Status: Decided 2026-12-21 (owner). Amends ADR 174's implementation. No
+migration. No `config_hash` move. First published by the 2026-12-26 weekly
+refit.
+
+**The finding.** ADR 174 calibrates each published field with a
+reliability table: bucket the model's raw score, publish the bucket's
+realised rate with a Wilson interval on its Kish `n_eff`. The code weighted
+the rate with the same cluster weights it used for `n_eff`, so each run of
+overlapping signals on one ticker (`cluster_id`) counted once. A run's
+length is set by its outcome. A stock that bounces stops touching its band
+after one signal, and one that keeps falling fires again:
+
+| 2024-2026 in-trade longs, run of | runs | signals | reached +3% in 5 sessions |
+|---|---|---|---|
+| 1 signal | 1,980 | 1,980 | 79.2% |
+| 2-3 | 3,073 | 7,576 | 63.7% |
+| 4-6 | 2,729 | 13,199 | 35.7% |
+
+Position inside a run does not matter (48.3% for the first fire, 49.1% for
+the second, 48.7% to 49.2% after). The whole run's length does, and that
+length is unknown when a signal fires. Weighting each run once gave the
+short, bouncing runs the say of a long falling one: the tables stated
+about 55% where published signals reached 49%.
+
+**Measured** in RESULTS 2026-12-21: production's refit at twelve quarterly
+anchors, 152 weekly calibrations, raw probabilities identical across arms.
+Counting every signal once in the rate took the long-side gap per signal
+from +8.1 and +9.8 points (2024-25, 2025-26) to -1.3 and +1.2, and lowered
+per-signal Brier in both halves (0.2329 to 0.2269, 0.2390 to 0.2337).
+Weighted by run, Brier rose 0.0020 and 0.0037, which is the same disagreement
+read from the other side.
+
+**Decision.**
+
+1. Each bucket's rate counts every signal once. Every published signal is a
+   signal, and the forward log, the modal's trailing realised rate and a
+   reader all count signals.
+2. The interval keeps the cluster weights. Signals in one run share one
+   price path, so the run stays the unit of evidence; `n_eff`, the Wilson
+   interval and invariant 8 are unchanged.
+3. Isotonic pooling orders buckets by the published (per-signal) rate.
+4. `core.calibration.build_reliability` takes the rate's weights separately
+   (`rate_weights`, default: every signal once). Passing the cluster weights
+   rebuilds a pre-ADR-220 table, for comparisons only.
+
+**What it does not fix.** About half the level gap: the calibration window
+anchors the level to its own six months, and the market's 3% touch rate
+swings 37% to 65% month to month. The caveat keeps saying so, and ranking
+stays the durable output.
+
+**Consequences.** Every published probability moves, longs down by
+several points, from the first refit after merge (the 2026-12-26 weekly;
+`--from-artifact` scoring keeps the old tables until then). Predictions
+already written keep their values (ADR 195), so the forward log reads the
+change as a step at that refit's `model_version`. The caveat is reworded
+(owner-approved) in `core.calibration.MODEL_CAVEAT` and `web/lib/format.ts`.
+ADR 174's text ("count the realised rate in each") now describes the code
+literally.
+
+Tests: `test_calibration.py::TestPerSignalRate` (the rate, the interval,
+the old table on request, pooling on the per-signal order).
+

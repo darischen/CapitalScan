@@ -9429,10 +9429,17 @@ because the harness, like production, weights each cluster once
 (`core.folds.cluster_weights`: `cluster_id` groups overlapping signals on
 one ticker, a stock that keeps firing as it falls). Counted per signal,
 POOLED's long-side gap over the whole period is **+9.0 points** against
-+4.0 per cluster, and 2024Q4 reads +22.0 against +17.7. Signals inside long
-runs on one ticker reach +3% less often (49.1% per signal, 55.0% per
-cluster), so a table fitted on cluster weights states a run's rate to every
-fire in it, and the site publishes every fire.
++4.0 per cluster, and 2024Q4 reads +22.0 against +17.7 (49.1% realised per
+signal, 55.0% per cluster).
+
+**Why, corrected the same day.** A run's length is set by its outcome:
+longs in runs of one signal reached +3% 79.2% of the time, runs of two or
+three 63.7%, four to six 35.7%. A stock that bounces stops firing, one that
+keeps falling fires again. Position inside a run does not matter (48.3% for
+the first fire, 49.1% for the second, 48.7% to 49.2% after), so this entry's
+first reading, that later fires bounce less, was wrong. Weighting each run
+once gives the short, bouncing runs the say of a long falling one, and the
+table states their rate to every signal.
 
 **A per-signal table, pre-registered after that gap was seen and before its
 numbers were:** the reliability table fitted with every row counted once
@@ -9452,8 +9459,7 @@ Brier no more than 0.001 above POOLED.
 +0.0037). What it shows is a choice, not a fix: the two ways of counting
 disagree by 5 to 10 points, production publishes the per-cluster rate, and
 a reader, the forward log and the modal's trailing realised rate all count
-signals. A narrower idea, untested: the fire's position in its run
-(`seq_in_cluster`) as a feature, if it can be known when the signal fires. Recorded in DECISIONS.md Open items for the owner.
+signals. **Adopted by the owner the same day: ADR 220.** Recorded in DECISIONS.md Open items for the owner.
 
 **`terminal` misses tolerance at ten of twelve anchors.** Coverage of the
 ten heads on each model's own quarter, within 0.05, cluster-weighted:

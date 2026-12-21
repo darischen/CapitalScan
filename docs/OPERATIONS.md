@@ -3225,7 +3225,9 @@ Form 4 with the 2011-11-28 ex-date.
 **Repair, 2026-12-21 03:18 to 03:27 PST on `wivie`, under the nightly
 lock** (`split_seam_repair_20261221T1118Z_cbsh`, owner-approved). Saved
 first to `~/backups/cbsh-split-repair-2026-12-21/` (CBSH's `bars`,
-`bars_5m` and `corporate_actions`). One transaction, rolled back first as a
+`bars_5m` and `corporate_actions`); the owner had that copy deleted the
+same morning, once the repair was verified, so the run's ledger rows and
+this section are the record. One transaction, rolled back first as a
 dry run on the workstation copy and on `wivie`:
 
 - Daily bars before each of the seven steps divided by 1.05 and volume

@@ -186,3 +186,52 @@ class TestCoreStaysPure:
         src = code_of(calib)
         for banned in ("import requests", "sqlalchemy", "open(", "datetime.now", "psycopg"):
             assert banned not in src, f"invariant 1: {banned} in core/calibration.py"
+
+
+class TestPerSignalRate:
+    """ADR 220: a bucket's rate counts every signal once; its interval counts runs.
+
+    A run is the overlapping signals one ticker fires (`cluster_id`), and its
+    length is set by the outcome: a stock that bounces stops firing after one
+    signal, one that keeps falling fires again. 2024-2026 longs: runs of one
+    reached +3% 79.2% of the time, runs of four to six 35.7%. Weighting each
+    run once gave the bounces most of the say, and the table stated about
+    55% where published signals reached 49%. Every published signal is a
+    signal, so each counts once in the rate. The runs stay the unit of
+    evidence, so the interval's `n_eff` keeps the cluster weights.
+    """
+
+    #: One bucket: a run of three misses (weight 1/3 each) and a lone hit.
+    P = np.array([0.40, 0.45, 0.50, 0.55])
+    Y = np.array([0.0, 0.0, 0.0, 1.0])
+    W = np.array([1 / 3, 1 / 3, 1 / 3, 1.0])
+
+    def test_each_signal_counts_once_in_the_rate(self) -> None:
+        (b,) = calib.build_reliability(
+            "p_touch_3", self.P, self.Y, weights=self.W, n_buckets=1
+        ).buckets
+        assert b.p_hat == pytest.approx(0.25)
+
+    def test_the_interval_still_counts_runs(self) -> None:
+        """Kish over the cluster weights: (1/3 * 3 + 1)^2 / (3/9 + 1) = 3.0."""
+        (b,) = calib.build_reliability(
+            "p_touch_3", self.P, self.Y, weights=self.W, n_buckets=1
+        ).buckets
+        assert b.n_eff == pytest.approx(3.0)
+        lo, hi = calib.wilson_ci(0.25 * 3.0, 3.0)
+        assert (b.ci_low, b.ci_high) == pytest.approx((lo, hi))
+
+    def test_run_weights_on_the_rate_rebuild_the_table_before_adr_220(self) -> None:
+        (b,) = calib.build_reliability(
+            "p_touch_3", self.P, self.Y, weights=self.W, rate_weights=self.W, n_buckets=1
+        ).buckets
+        assert b.p_hat == pytest.approx(0.5)
+
+    def test_pooling_orders_buckets_by_the_per_signal_rate(self) -> None:
+        """Per run the two buckets read 0.5 and 0.5, already in order. Per
+        signal they read 0.5 then 0.25, so the pool merges them: 3 of 8."""
+        p = np.array([0.1, 0.2, 0.3, 0.4, 0.6, 0.7, 0.8, 0.9])
+        y = np.array([1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0])
+        w = np.array([1.0, 1.0, 1.0, 1.0, 1 / 3, 1 / 3, 1 / 3, 1.0])
+        table = calib.build_reliability("p_touch_3", p, y, weights=w, n_buckets=2)
+        assert [b.p_hat for b in table.buckets] == pytest.approx([0.375, 0.375])
