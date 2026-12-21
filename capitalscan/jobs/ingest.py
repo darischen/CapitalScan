@@ -30,10 +30,13 @@ from capitalscan.core import universe as core_universe
 from capitalscan.core.config import (
     DEFAULT_HOURLY_SPLIT_DETECTION,
     DEFAULT_HOURLY_SPLIT_GUARD,
+    DEFAULT_VENDOR_AUDIT,
     Config,
     SharesPlausibility,
     SplitParams,
+    VendorAuditParams,
 )
+from capitalscan.core.vendor_audit import Split, describe, plan_history_write
 from capitalscan.jobs import db_io
 from capitalscan.jobs.config import resolve_config
 from capitalscan.jobs.fetch import finnhub, sec, wikipedia, yahoo
@@ -107,6 +110,9 @@ class IngestReport:
     #: (2026-12-02: SOXX, APH, MNST, RUSHA, RUSHB and CTVA kept bands on the
     #: pre-split scale for weeks).
     history_rewritten: list[str] = field(default_factory=list)
+    #: Tickers a history fetch wrote nothing for, with why
+    #: (`guard_history_write`). `add-ticker` rebuilds none of them.
+    held: dict[str, str] = field(default_factory=dict)
 
 
 # ============ Run bookkeeping (invariant 6) ============
@@ -1240,21 +1246,156 @@ def _drop_delisted_before(engine: Engine, tickers: list[str], start: date) -> li
     return [t for t in tickers if t not in dead]
 
 
+def history_starts(stored: pd.DataFrame, tickers: Sequence[str], start: date) -> dict[str, date]:
+    """Each ticker's fetch start: `start`, or its first stored bar if earlier.
+
+    A history fetch replaces what it reaches and nothing else, so it must
+    reach every stored row or the rows before it keep the old scale beside
+    the new one. Fourteen tickers held bars from before `add-ticker`'s
+    8,500 days on 2026-12-20 (APH, EMBJ, MNST and the indexes among them).
+    """
+    first = stored.groupby("ticker")["day"].min().to_dict() if not stored.empty else {}
+    return {t: min(start, first[t]) if t in first else start for t in tickers}
+
+
+#: `bar_rejects.rule`: a history fetch would have changed stored rows'
+#: scale without covering them, so nothing was written for the ticker.
+HISTORY_INCOMPLETE_RULE = "history_refetch_incomplete"
+
+#: `bar_rejects.rule`: the vendor lacks a split the stored rows apply, so a
+#: history fetch left those rows as stored. One per span.
+VENDOR_UNADJUSTED_KEPT_RULE = "vendor_unadjusted_rows_kept"
+
+
+def guard_history_write(
+    clean: pd.DataFrame,
+    stored: pd.DataFrame,
+    splits: dict[str, list[Split]],
+    starts: dict[str, date],
+    end: date,
+    run_id: str,
+    params: VendorAuditParams = DEFAULT_VENDOR_AUDIT,
+) -> tuple[pd.DataFrame, list[dict], dict[str, str]]:
+    """The rows of a history fetch that may be written, the flags, the held.
+
+    **A daily fetch past the split window compares itself with `bars`
+    first** (2026-12-21). `cscan add-ticker` upserted a whole fetched
+    history, with two ways to damage a good one:
+
+    - **Yahoo's scale lacking a split the stored rows apply.** EMBJ's
+      4-for-1 and LBRDA's 1.067: twenty years of correct closes overwritten
+      by the vendor's, and after 120 days nothing re-adjusts them. Those
+      rows are dropped before the write and the stored ones stand
+      (`core.vendor_audit.plan_history_write`).
+    - **A short fetch that changes the scale.** MSGS's 90 rows of 2,811,
+      adjusted beside older unadjusted ones. A fetch whose rows would
+      change any stored close's scale must cover the stored rows from the
+      kept split on (`refetch_is_complete`), or nothing of it is written,
+      the ticker is held, and the next run tries again.
+
+    A short fetch that agrees with the store is written: it changes no
+    scale. That is the retired or short-served symbol `--no-probe` exists
+    to repair (AVB, MSGS after 2026-12-08).
+    """
+    if clean.empty or stored.empty:
+        return clean, [], {}
+    day = pd.to_datetime(clean["ts"]).dt.date
+    keep = pd.Series(True, index=clean.index)
+    flags: list[dict] = []
+    held: dict[str, str] = {}
+    for ticker, window_start in starts.items():
+        mine = clean["ticker"] == ticker
+        rows = stored.loc[
+            (stored["ticker"] == ticker) & (stored["day"] >= window_start) & (stored["day"] <= end)
+        ]
+        if rows.empty:
+            continue
+        fetched = pd.DataFrame({"day": day[mine], "close": clean.loc[mine, "close"]})
+        plan = plan_history_write(ticker, rows, fetched, splits.get(ticker, []), params)
+        if plan.keep_before is not None:
+            keep &= ~(mine & (day < plan.keep_before))
+            for span in plan.kept:
+                flags.append(
+                    {
+                        "ticker": ticker,
+                        "ts": pd.Timestamp(span.last),
+                        "rule": VENDOR_UNADJUSTED_KEPT_RULE,
+                        "severity": "flag",
+                        "payload": _json_safe_payload({"span": describe(span)}),
+                        "run_id": run_id,
+                    }
+                )
+                console.print(f"[bold yellow]kept[/bold yellow] {describe(span)}")
+        if not plan.rewrites:
+            continue
+        since = plan.keep_before or window_start
+        n_fetched = int((mine & keep & (day >= since)).sum())
+        n_stored = int((rows["day"] >= since).sum())
+        if refetch_is_complete(n_fetched, n_stored):
+            continue
+        keep &= ~mine
+        why = (
+            f"the fetch changes {describe(plan.rewrites[0])} but returned "
+            f"{n_fetched:,} of {n_stored:,} stored rows"
+        )
+        held[ticker] = why
+        flags.append(
+            {
+                "ticker": ticker,
+                "ts": pd.Timestamp(plan.rewrites[0].first),
+                "rule": HISTORY_INCOMPLETE_RULE,
+                "severity": "flag",
+                "payload": _json_safe_payload(
+                    {
+                        "start": str(window_start),
+                        "end": str(end),
+                        "rows_fetched": n_fetched,
+                        "rows_stored": n_stored,
+                        "rewrites": [describe(s) for s in plan.rewrites],
+                    }
+                ),
+                "run_id": run_id,
+            }
+        )
+        console.print(f"[bold yellow]held[/bold yellow] {ticker}: {why}; nothing written")
+    return clean.loc[keep].reset_index(drop=True), flags, held
+
+
 def run_bars_daily(
     tickers: list[str], start: date, end: date, engine: Engine | None = None
 ) -> IngestReport:
     engine = engine or db_io.get_engine()
     tickers = _drop_delisted_before(engine, tickers, start)
+    # **A window past `SPLIT_RECONCILE_DAYS` is a history fetch** and checks
+    # itself against `bars` (`guard_history_write`): `reconcile_daily_splits`
+    # protects 120 days and no more. The nightly's few days are unchanged.
+    history = (end - start).days > SPLIT_RECONCILE_DAYS
     with run_job(
         engine, "bars_daily", {"tickers": tickers, "start": str(start), "end": str(end)}
     ) as report:
-        raw = yahoo.fetch_bars_daily(tickers, start, end)
+        if history:
+            # `jobs.vendor_audit` imports this module, so it is read here.
+            from capitalscan.jobs import vendor_audit as audit_io
+
+            stored = audit_io.fetch_stored(engine, tickers)
+            starts = history_starts(stored, tickers, start)
+            raw = yahoo.fetch_bars_daily(tickers, min(starts.values(), default=start), end)
+            if not raw.empty:
+                own = pd.to_datetime(raw["ts"]).dt.date >= raw["ticker"].map(starts)
+                raw = raw.loc[own].reset_index(drop=True)
+        else:
+            raw = yahoo.fetch_bars_daily(tickers, start, end)
         raw["interval"] = "1d"
         raw["source"] = "yahoo"
         raw["run_id"] = report.run_id
 
         actions = _read_corporate_actions(engine, tickers)
         clean, rejects = validate_bars(raw, actions)
+        if history:
+            clean, flags, report.held = guard_history_write(
+                clean, stored, audit_io.fetch_splits(engine, tickers), starts, end, report.run_id
+            )
+            rejects = [r for r in rejects if r["ticker"] not in report.held] + flags
 
         for r in rejects:
             r["run_id"] = report.run_id
@@ -1264,7 +1405,7 @@ def run_bars_daily(
             db_io.append(engine, "bar_rejects", rejects)
 
         report.rows_written = db_io.upsert(engine, "bars", clean, ["ticker", "ts", "interval"])
-        report.tickers = sorted(set(raw["ticker"])) if not raw.empty else []
+        report.tickers = sorted(set(raw["ticker"]) - set(report.held)) if not raw.empty else []
         _update_ticker_coverage(engine, clean)
 
         # **The vendor's adjustment cannot be assumed.** See

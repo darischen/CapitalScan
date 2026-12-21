@@ -3159,3 +3159,39 @@ then, and the next tick after the pull builds it with `--etf --ship`.
 `pending` row during a nightly is expected: the tick skips while the lock
 is held. A `running` row older than two hours is failed by the next tick
 (the worker died); request it again.
+
+## A history fetch checks itself against `bars` (since 2026-12-21)
+
+**What changed.** Any `run_bars_daily` window longer than 120 days
+(`add-ticker`, `bars --daily --lookback` past 120, the backfill) starts at
+each ticker's first stored bar if that is older, compares Yahoo's closes
+with the stored ones, and only then writes (`ingest.guard_history_write`).
+The nightly's few days are unchanged.
+
+**Two lines it can print, and what each means:**
+
+- `kept EMBJ 2003-08-15 to 2026-11-13, 5,850 rows at 0.2500: Yahoo lacks
+  the 4 split of 2026-11-16`. Yahoo serves those days without a split the
+  stored rows apply, so the stored rows stand and the fetched ones before
+  the ex-date are not written. Expected for EMBJ and LBRDA, the two
+  tickers on the vendor audit's "Yahoo's side" list. A
+  `vendor_unadjusted_rows_kept` flag in `bar_rejects` records each span.
+- `held MSGS: the fetch changes ... but returned 90 of 2,811 stored rows;
+  nothing written`. The fetch would put some stored closes on a new scale
+  without reaching the rest, the MSGS splice of 2026-11-23. Nothing of the
+  ticker is written, `add-ticker` exits 1 before any rebuild, and a
+  `history_refetch_incomplete` flag records the counts. Rerun when Yahoo
+  serves the whole history, or repair the stored rows by hand with a
+  ledger row (above).
+
+A short fetch that agrees with the store (a retired symbol Yahoo keeps one
+row of, MSGS's 109 rows today) is written and rebuilt as before: it
+changes no scale.
+
+**The hourly repair settles a day on two scales** (same day). A day whose
+high and low name different factors is matched bar by bar, and the result
+must still land on the daily bar. Its first run after this change re-adjusts
+13 bars a dry run found on the workstation copy: PANW 2024-12-05, SNDK
+2026-02-02 and 07-10, CBSH 2026-11-27 (BACKLOG, closed). Its `runs.notes`
+count of days "left as stored" drops with it, because days whose bars sat
+inside the daily range at 1.0 are no longer counted there.
