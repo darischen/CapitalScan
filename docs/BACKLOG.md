@@ -1292,10 +1292,12 @@ average gap for weekly noise, and both splits pay more in sample than they
 explain. **What the same run found instead:** about half the long-side gap a
 reader sees is how a signal is counted. The table weights each cluster
 once, and a cluster is a run of overlapping signals on one ticker; counted
-per signal, the long-side gap is +9.0 points against +4.0 per cluster,
-because fires inside long runs on a falling stock reach +3% less often. A table fitted per signal brings the long gap to about +/-1 point
-per signal and costs 0.002 to 0.004 of cluster-weighted Brier. Which rate
-to publish is open in DECISIONS.md.
+per signal, the long-side gap is +9.0 points against +4.0 per cluster. A
+run's length is set by its outcome (a bouncing stock stops firing), so
+weighting each run once states the bounces' rate to every signal. **ADR 220
+(owner, 2026-12-21): the table now counts every signal once in the rate,
+first published by the 2026-12-26 weekly refit.** Re-measure the long-side
+level on the forward log a month after it.
 
 **Ideas, before 2026-12-21.** A recency-weighted calibration sample that
 still never touches the forward log. Conditioning the reliability table on

@@ -33,23 +33,26 @@ import type { Band, Prediction } from "./screen";
  * against live results, twice: low under the fixed 2022-23 calibration
  * (2026-09-08, 4,020 predictions) and ~6.7 points high under ADR 193's
  * rolling six-month window (2026-09-27, 2,314). The ordering held both
- * times. See `core.calibration.MODEL_CAVEAT` and BACKLOG.
+ * times. Since ADR 220 (2026-12-21) the rate counts every signal once,
+ * which removes the part of the high reading that came from weighting
+ * each run once. See `core.calibration.MODEL_CAVEAT` and BACKLOG.
  */
 export const PREDICTION_CAVEAT_SUMMARY =
   "Use these to rank signals, not as exact odds.";
 
 /** The rest, shown only when the reader opens the disclosure. */
 export const PREDICTION_CAVEAT_DETAIL =
-  "The model recalibrates weekly on the last six months, so when the " +
-  "market cools the stated chance runs high, and when it heats up " +
-  "it runs low. Measured against live results on 2026-09-27: about 7 " +
-  "points high, " +
-  "with the ranking intact across every band. How often any signal reaches " +
-  "+3% has ranged from 37% to 65% month to month over the past year, more " +
-  "than the model's whole edge, so the interval is a lower bound on the " +
-  "true uncertainty, and coverage decays with distance from the training " +
-  "window. Advisory only: this is what historically followed signals like " +
-  "this one, not what will happen.";
+  "The model recalibrates weekly on the last six months. From the " +
+  "2026-12-26 refit each chance counts every past signal once; earlier " +
+  "refits counted each run of repeat signals on one ticker once and " +
+  "stated longs about 8 to 10 points high. The level still leans with the " +
+  "market: when it cools the stated chance runs high, and when it heats up " +
+  "it runs low. How often any signal reaches +3% has ranged from 37% to " +
+  "65% month to month over the past year, more than the model's whole " +
+  "edge, so the interval is a lower bound on the true uncertainty, and " +
+  "coverage decays with distance from the training window. Advisory only: " +
+  "this is what historically followed signals like this one, not what " +
+  "will happen.";
 
 /**
  * Shown instead of the normal caveat when the row is cosmetic (ADR 183).
